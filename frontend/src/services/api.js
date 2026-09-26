@@ -1,0 +1,70 @@
+// api.js
+// -----------------------------------------------------------------------
+// Thin fetch wrapper around the TrustRAG FastAPI backend (main.py).
+// Base URL can be overridden with VITE_API_URL in a .env file; defaults
+// to the local dev server started with `uvicorn main:app --reload`.
+// -----------------------------------------------------------------------
+
+const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+
+async function request(path, options = {}) {
+  let response;
+
+  try {
+    response = await fetch(`${BASE_URL}${path}`, options);
+  } catch (networkError) {
+    throw new Error(
+      `Could not reach TrustRAG backend at ${BASE_URL}. Is it running? (${networkError.message})`
+    );
+  }
+
+  if (!response.ok) {
+    let detail = response.statusText;
+    try {
+      const body = await response.json();
+      detail = body.detail || JSON.stringify(body);
+    } catch {
+      // response wasn't JSON, fall back to statusText
+    }
+    throw new Error(`API error ${response.status}: ${detail}`);
+  }
+
+  if (response.status === 204) return null;
+  return response.json();
+}
+
+export const api = {
+  /** GET /health -> { status: "ok" } */
+  health: () => request("/health"),
+
+  /** GET /documents -> { documents: string[] } */
+  listDocuments: () => request("/documents"),
+
+  /**
+   * POST /query -> { answer, sources: [{source, page, score, text}], grounded }
+   */
+  query: (question, topK) =>
+    request("/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, top_k: topK ?? null }),
+    }),
+
+  /**
+   * POST /upload -> { uploaded: string[], status: string }
+   * files: FileList | File[]
+   */
+  uploadDocuments: (files) => {
+    const formData = new FormData();
+    Array.from(files).forEach((file) => formData.append("files", file));
+    return request("/upload", {
+      method: "POST",
+      body: formData,
+    });
+  },
+
+  /** POST /rebuild -> { status: string } */
+  rebuildIndex: () => request("/rebuild", { method: "POST" }),
+};
+
+export default api;
