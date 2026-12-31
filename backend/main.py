@@ -18,6 +18,7 @@ Endpoints:
 """
 
 import os
+import uuid
 from typing import List, Optional
 
 from dotenv import load_dotenv, find_dotenv
@@ -30,7 +31,7 @@ from pydantic import BaseModel
 load_dotenv(find_dotenv())
 
 from document_processor import DocumentProcessor
-from fast_replies import get_quick_replies
+from fast_replies import get_quick_replies, list_fast_reply_categories
 from rag import RAGPipeline
 from rate_limit import SlidingWindowRateLimiter
 from security import (
@@ -67,8 +68,9 @@ app.add_middleware(
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
-    """Attach standard HTTP security headers to every API response."""
+    """Attach standard HTTP security headers and a request ID to every response."""
     response = await call_next(request)
+    response.headers.setdefault("X-Request-ID", uuid.uuid4().hex[:16])
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -140,9 +142,38 @@ def list_documents():
 
 
 @app.get("/quick-replies")
-def quick_replies():
+def quick_replies(category: Optional[str] = None):
     """Returns curated instant fast-reply & security-relevant prompts."""
-    return {"quick_replies": get_quick_replies()}
+    allowed = {"security", "help", "greeting"}
+    if category is not None and category not in allowed:
+        raise HTTPException(400, "Invalid category. Use security, help, or greeting.")
+    return {
+        "quick_replies": get_quick_replies(category=category),
+        "categories": list_fast_reply_categories(),
+    }
+
+
+@app.get("/stats")
+def stats():
+    """Return non-secret runtime statistics about documents, index, and fast replies."""
+    doc_count = 0
+    if os.path.isdir(DOCUMENTS_DIR):
+        try:
+            doc_count = len(DocumentProcessor(DOCUMENTS_DIR).list_documents())
+        except OSError:
+            doc_count = 0
+
+    categories = list_fast_reply_categories()
+    llm_info = pipeline.llm.info() if hasattr(pipeline.llm, "info") else {}
+    return {
+        "documents": doc_count,
+        "index_loaded": pipeline.retriever is not None,
+        "indexed_chunks": len(pipeline.retriever.vector_store) if pipeline.retriever else 0,
+        "cache_entries": len(pipeline.cache),
+        "fast_replies": sum(categories.values()),
+        "fast_reply_categories": categories,
+        "llm_backend": llm_info.get("backend"),
+    }
 
 
 @app.post("/cache/clear")
