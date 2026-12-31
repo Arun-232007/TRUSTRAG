@@ -57,7 +57,7 @@ const DEFAULT_QUICK_REPLIES = [
     },
 ];
 
-function Chat() {
+function Chat({ initialQuestion = "", onInitialQuestionConsumed }) {
     const [question, setQuestion] = useState("");
     const [submittedQuestion, setSubmittedQuestion] = useState("");
     const [loading, setLoading] = useState(false);
@@ -146,6 +146,17 @@ function Chat() {
             setLoading(false);
         }
     };
+
+    useEffect(() => {
+        if (initialQuestion && initialQuestion.trim()) {
+            const q = initialQuestion.trim();
+            if (onInitialQuestionConsumed) {
+                onInitialQuestionConsumed();
+            }
+            askQuestion(q);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [initialQuestion]);
 
     const useSuggestion = (value) => {
         setQuestion(value);

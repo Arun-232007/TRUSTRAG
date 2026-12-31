@@ -9,7 +9,7 @@ import {
     CheckCircle2,
 } from "lucide-react";
 
-function Dashboard({ role = "User", setActivePage }) {
+function Dashboard({ role = "User", setActivePage, onAskQuestion }) {
     const isAdmin = role === "Admin";
 
     const displayName = isAdmin
@@ -19,9 +19,19 @@ function Dashboard({ role = "User", setActivePage }) {
     const quickQuestions = [
         "Can I write the exam with 68% attendance?",
         "Explain the current attendance policy.",
-        "Compare the latest and previous exam regulations.",
-        "What documents support this decision?",
+        "How does TrustRAG defend against prompt injection?",
+        "Is my data private in TrustRAG?",
+        "How should API keys and secrets be protected?",
+        "How can I spot a phishing email?",
     ];
+
+    const handleQuickQuestion = (q) => {
+        if (onAskQuestion) {
+            onAskQuestion(q);
+        } else {
+            setActivePage("chat");
+        }
+    };
 
     return (
         <div className="page">
@@ -276,7 +286,7 @@ function Dashboard({ role = "User", setActivePage }) {
                                 key={index}
                                 type="button"
                                 onClick={() =>
-                                    setActivePage("chat")
+                                    handleQuickQuestion(question)
                                 }
                                 style={{
                                     padding: "13px 14px",

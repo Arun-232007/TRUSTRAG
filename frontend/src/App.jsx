@@ -27,6 +27,12 @@ function App() {
   const [loggedIn, setLoggedIn] = useState(false);
   const [role, setRole] = useState("");
   const [activePage, setActivePage] = useState("dashboard");
+  const [pendingQuestion, setPendingQuestion] = useState("");
+
+  const handleAskFromDashboard = (question) => {
+    setPendingQuestion(question);
+    setActivePage("chat");
+  };
 
   const handleLogin = (selectedRole) => {
     setRole(selectedRole);
@@ -105,11 +111,17 @@ function App() {
           <Dashboard
             role={role}
             setActivePage={setActivePage}
+            onAskQuestion={handleAskFromDashboard}
           />
         );
 
       case "chat":
-        return <Chat />;
+        return (
+          <Chat
+            initialQuestion={pendingQuestion}
+            onInitialQuestionConsumed={() => setPendingQuestion("")}
+          />
+        );
 
       case "documents":
         return <DocumentList />;

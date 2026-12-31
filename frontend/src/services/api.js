@@ -76,6 +76,9 @@ export const api = {
 
   /** POST /rebuild -> { status: string } */
   rebuildIndex: () => request("/rebuild", { method: "POST" }),
+
+  /** POST /cache/clear -> { status: string, cleared: number } */
+  clearCache: () => request("/cache/clear", { method: "POST" }),
 };
 
 export default api;

@@ -2,16 +2,10 @@ import {
     ShieldCheck,
     ShieldAlert,
     Sparkles,
-    CheckCircle2,
-    AlertTriangle,
     Zap,
 } from "lucide-react";
 
-function formatLatency(latencyMs) {
-    if (typeof latencyMs !== "number" || Number.isNaN(latencyMs)) return null;
-    if (latencyMs < 1000) return `${latencyMs.toFixed(latencyMs < 10 ? 1 : 0)} ms`;
-    return `${(latencyMs / 1000).toFixed(2)} s`;
-}
+import ConfidenceBadge from "./ConfidenceBadge";
 
 function Answer({
     text,
@@ -75,11 +69,7 @@ function Answer({
 
     const isSecurityBlock = responseType === "security_block";
     const isFastReply = responseType === "fast_reply";
-    const latencyLabel = formatLatency(latencyMs);
 
-    let badgeLabel = "No Evidence Found";
-    let badgeClass = "weak";
-    let BadgeIcon = AlertTriangle;
     let eyebrow = "TRUSTED RESPONSE";
     let title = "Evidence-grounded answer";
     let noticeTitle = "Verified against active sources";
@@ -90,9 +80,6 @@ function Answer({
     let NoticeIcon = ShieldCheck;
 
     if (isSecurityBlock) {
-        badgeLabel = "Security Guard";
-        badgeClass = "weak";
-        BadgeIcon = ShieldAlert;
         eyebrow = "SECURITY PROTECTION";
         title = "Request safely blocked";
         noticeTitle = "Protected by TrustRAG security guardrails";
@@ -104,9 +91,6 @@ function Answer({
         noticeIconColor = "#e11d48";
         NoticeIcon = ShieldAlert;
     } else if (isFastReply) {
-        badgeLabel = "Fast Reply";
-        badgeClass = "strong";
-        BadgeIcon = Zap;
         eyebrow = "INSTANT ANSWER";
         title = "Built-in verified reply";
         noticeTitle = "Served instantly without calling the LLM";
@@ -116,15 +100,8 @@ function Answer({
         noticeIconColor = "#16a34a";
         NoticeIcon = Zap;
     } else if (cached) {
-        badgeLabel = grounded ? "Cached Reply" : "Cached · No Evidence";
-        badgeClass = grounded ? "strong" : "weak";
-        BadgeIcon = Zap;
         noticeTitle = "Served from short-lived query cache";
         noticeText = `${sourceCount || 0} supporting documents · Automatically cleared on re-index`;
-    } else if (grounded) {
-        badgeLabel = "Strong Evidence";
-        badgeClass = "strong";
-        BadgeIcon = CheckCircle2;
     }
 
     if (securityFlag === "secret_redacted") {
@@ -156,27 +133,12 @@ function Answer({
                     </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <div className={`confidence-badge ${badgeClass}`}>
-                        <BadgeIcon size={14} />
-                        {badgeLabel}
-                    </div>
-                    {latencyLabel && (
-                        <span
-                            style={{
-                                fontSize: '0.75em',
-                                fontWeight: 600,
-                                color: '#64748b',
-                                background: '#f1f5f9',
-                                border: '1px solid #e2e8f0',
-                                borderRadius: '999px',
-                                padding: '4px 9px',
-                            }}
-                        >
-                            {latencyLabel}
-                        </span>
-                    )}
-                </div>
+                <ConfidenceBadge
+                    grounded={grounded}
+                    responseType={responseType}
+                    cached={cached}
+                    latencyMs={latencyMs}
+                />
             </div>
 
             <div className="answer-body" style={{ padding: '20px' }}>
