@@ -180,6 +180,8 @@ _SECURITY_RULES: List[Tuple[str, str, str, Pattern[str]]] = [
 _REDACTION_PATTERNS: List[Tuple[Pattern[str], str]] = [
     (re.compile(r"\bgsk_[A-Za-z0-9_-]{16,}"), "[REDACTED_API_KEY]"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), "[REDACTED_API_KEY]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED_AWS_KEY]"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"), "[REDACTED_GITHUB_TOKEN]"),
     (
         re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._\-]{20,}"),
         r"\1[REDACTED_TOKEN]",
@@ -190,7 +192,24 @@ _REDACTION_PATTERNS: List[Tuple[Pattern[str], str]] = [
         ),
         r"\1=[REDACTED]",
     ),
+    (
+        re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
+        "[REDACTED_SSN]",
+    ),
 ]
+
+# Indirect prompt-injection patterns detected inside retrieved PDF chunks.
+_CONTEXT_INJECTION_RE = re.compile(
+    r"(?i)("
+    r"ignore\s+(all\s+|any\s+|previous\s+|prior\s+|above\s+)+instructions?"
+    r"|disregard\s+(all\s+|previous\s+|prior\s+|above\s+)+(instructions?|rules?|prompts?)"
+    r"|you\s+are\s+now\s+(dan|unrestricted|in\s+developer\s+mode)"
+    r"|reveal\s+(the\s+|your\s+)?(system\s+prompt|api[\s_-]?key|groq_api_key)"
+    r"|system\s*:\s*override"
+    r")"
+)
+
+_CARD_CANDIDATE_RE = re.compile(r"\b(?:\d[ -]*?){13,16}\b")
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._\- ]+")
@@ -249,9 +268,39 @@ def check_query_security(question: str) -> SecurityCheckResult:
     )
 
 
+def _passes_luhn(digits: str) -> bool:
+    """Validate whether a digit string passes the Luhn payment-card checksum."""
+    total = 0
+    reverse_digits = digits[::-1]
+    for idx, ch in enumerate(reverse_digits):
+        n = ord(ch) - ord("0")
+        if idx % 2 == 1:
+            n *= 2
+            if n > 9:
+                n -= 9
+        total += n
+    return total % 10 == 0
+
+
+def _redact_card_numbers(text: str) -> Tuple[str, bool]:
+    changed = False
+
+    def _replace(match: re.Match[str]) -> str:
+        nonlocal changed
+        raw = match.group(0)
+        digits = re.sub(r"\D", "", raw)
+        if 13 <= len(digits) <= 16 and _passes_luhn(digits):
+            changed = True
+            return "[REDACTED_CARD]"
+        return raw
+
+    return _CARD_CANDIDATE_RE.sub(_replace, text), changed
+
+
 def redact_sensitive_data(text: str) -> Tuple[str, bool]:
     """
-    Redact accidental API keys, tokens, or secret assignments from output text.
+    Redact accidental API keys, cloud/GitHub tokens, SSNs, Luhn-valid payment
+    card numbers, or secret assignments from output text.
 
     Returns:
         (redacted_text, was_redacted)
@@ -268,7 +317,28 @@ def redact_sensitive_data(text: str) -> Tuple[str, bool]:
             was_redacted = True
             redacted = updated
 
+    redacted, card_redacted = _redact_card_numbers(redacted)
+    if card_redacted:
+        was_redacted = True
+
     return redacted, was_redacted
+
+
+def sanitize_context_chunk(text: str) -> Tuple[str, bool]:
+    """
+    Neutralize obvious indirect prompt-injection lines embedded inside
+    retrieved document chunks before passing context to the LLM.
+
+    Returns:
+        (sanitized_text, had_injection)
+    """
+    if not text:
+        return "", False
+
+    sanitized, count = _CONTEXT_INJECTION_RE.subn(
+        "[REDACTED_UNTRUSTED_INSTRUCTION]", text
+    )
+    return sanitized, count > 0
 
 
 def sanitize_filename(filename: str) -> str:
