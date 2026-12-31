@@ -10,10 +10,12 @@ system can always cite exactly where an answer came from.
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List
 
 from pypdf import PdfReader
+
+DEFAULT_MAX_PDF_PAGES = int(os.getenv("MAX_PDF_PAGES", "200"))
 
 
 @dataclass
@@ -37,8 +39,9 @@ class DocumentProcessor:
 
     SUPPORTED_EXTENSIONS = {".pdf"}
 
-    def __init__(self, documents_dir: str = "documents"):
+    def __init__(self, documents_dir: str = "documents", max_pages: int = DEFAULT_MAX_PDF_PAGES):
         self.documents_dir = documents_dir
+        self.max_pages = max(1, max_pages)
 
     def list_documents(self) -> List[str]:
         if not os.path.isdir(self.documents_dir):
@@ -54,23 +57,33 @@ class DocumentProcessor:
 
     def extract_pdf(self, file_path: str) -> List[PageContent]:
         pages: List[PageContent] = []
-        reader = PdfReader(file_path)
         filename = os.path.basename(file_path)
-        for i, page in enumerate(reader.pages, start=1):
-            raw = page.extract_text() or ""
+        reader = PdfReader(file_path)
+        if getattr(reader, "is_encrypted", False):
+            raise ValueError(f"Encrypted PDF cannot be indexed: {filename}")
+
+        total_pages = min(len(reader.pages), self.max_pages)
+        for i in range(total_pages):
+            raw = reader.pages[i].extract_text() or ""
             cleaned = _clean_text(raw)
             if cleaned:
-                pages.append(PageContent(source=filename, page=i, text=cleaned))
+                pages.append(PageContent(source=filename, page=i + 1, text=cleaned))
         return pages
 
     def process_all(self) -> List[PageContent]:
-        """Extract text from every document in self.documents_dir."""
+        """Extract text from every valid document inside self.documents_dir."""
         all_pages: List[PageContent] = []
+        docs_root = os.path.realpath(self.documents_dir)
         for fname in self.list_documents():
-            path = os.path.join(self.documents_dir, fname)
+            path = os.path.realpath(os.path.join(docs_root, fname))
+            if os.path.commonpath([docs_root, path]) != docs_root:
+                continue
             ext = os.path.splitext(fname)[1].lower()
             if ext == ".pdf":
-                all_pages.extend(self.extract_pdf(path))
+                try:
+                    all_pages.extend(self.extract_pdf(path))
+                except Exception as exc:
+                    print(f"Skipping unreadable PDF '{fname}': {type(exc).__name__}")
         return all_pages
 
 
