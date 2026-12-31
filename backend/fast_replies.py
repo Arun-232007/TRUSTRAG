@@ -484,6 +484,122 @@ FAST_REPLIES: Tuple[FastReply, ...] = (
             "or replace superseded PDFs in `documents/`."
         ),
     ),
+    FastReply(
+        id="sec_mfa_setup",
+        category="security",
+        label="Two-factor authentication (2FA)",
+        phrase_triggers=(
+            "enable mfa",
+            "enable 2fa",
+            "two factor authentication",
+            "multi factor authentication",
+            "why use 2fa",
+        ),
+        keyword_groups=(("mfa",), ("2fa",), ("two", "factor")),
+        answer=(
+            "Multi-Factor Authentication (MFA/2FA) stops most account takeovers:\n"
+            "• Prefer an authenticator app or hardware passkey over SMS codes.\n"
+            "• Store backup recovery codes safely offline in a password manager.\n"
+            "• Never approve an unexpected MFA push prompt—deny it and reset your password immediately.\n"
+            "• Turn on 2FA for your GitHub, email, and Groq accounts first."
+        ),
+    ),
+    FastReply(
+        id="sec_wifi_safety",
+        category="security",
+        label="Public Wi-Fi safety",
+        phrase_triggers=(
+            "public wifi",
+            "safe wifi",
+            "cafe wifi",
+            "hotspot security",
+        ),
+        keyword_groups=(("public", "wifi"), ("wifi", "safe")),
+        answer=(
+            "Stay safer on public or shared Wi-Fi networks:\n"
+            "• Always verify sites use `https://` before signing in.\n"
+            "• Avoid accessing admin consoles, banking, or API key dashboards on open networks.\n"
+            "• Use a trusted VPN or your mobile hotspot for sensitive work.\n"
+            "• Disable automatic connection to open Wi-Fi networks and turn off file sharing."
+        ),
+    ),
+    FastReply(
+        id="sec_attachment_safety",
+        category="security",
+        label="Email attachment safety",
+        phrase_triggers=(
+            "email attachment",
+            "safe attachment",
+            "open suspicious pdf",
+            "malicious attachment",
+        ),
+        keyword_groups=(("email", "attachment"), ("suspicious", "pdf")),
+        answer=(
+            "Before opening an email attachment or uploading a PDF:\n"
+            "• Confirm you actually expected the file from a verified sender.\n"
+            "• Watch for double extensions like `policy.pdf.exe` or macro-enabled `.docm` files.\n"
+            "• Never enable macros on unsolicited Office documents.\n"
+            "• Scan external files with updated antivirus before opening or indexing them."
+        ),
+    ),
+    FastReply(
+        id="sec_backup_recovery",
+        category="security",
+        label="Data backups & ransomware",
+        phrase_triggers=(
+            "backup strategy",
+            "data backup",
+            "ransomware protection",
+            "protect against ransomware",
+        ),
+        keyword_groups=(("data", "backup"), ("ransomware",)),
+        answer=(
+            "Use the 3-2-1 backup rule to protect important documents and your index:\n"
+            "• Keep 3 copies of official PDFs and configs (excluding secrets like `.env`).\n"
+            "• Store them on 2 different types of media or locations.\n"
+            "• Keep at least 1 offline or immutable copy protected from ransomware.\n"
+            "• Periodically test that backups restore cleanly—untested backups often fail when needed."
+        ),
+    ),
+    FastReply(
+        id="sec_software_updates",
+        category="security",
+        label="Keeping dependencies updated",
+        phrase_triggers=(
+            "update dependencies",
+            "patch software",
+            "security updates",
+            "browser updates",
+            "vulnerable packages",
+        ),
+        keyword_groups=(("security", "updates"), ("update", "packages")),
+        answer=(
+            "Keeping software and dependencies patched closes known vulnerabilities:\n"
+            "• Enable automatic OS and browser security updates.\n"
+            "• Periodically audit Python packages (`pip list --outdated`) and npm packages (`npm audit`).\n"
+            "• Review Dependabot or GitHub Security alerts before merging updates.\n"
+            "• Always re-run tests after upgrading critical libraries like FastAPI, PyPDF, or React."
+        ),
+    ),
+    FastReply(
+        id="sec_privacy_rights",
+        category="security",
+        label="Handling personal data safely",
+        phrase_triggers=(
+            "personal data",
+            "pii handling",
+            "gdpr",
+            "minimize data",
+            "sensitive documents",
+        ),
+        keyword_groups=(("personal", "data"), ("sensitive", "document")),
+        answer=(
+            "Best practices before uploading institutional documents:\n"
+            "• Only upload approved, non-sensitive policy documents—never raw student ID lists, passwords, or payment records.\n"
+            "• Follow data minimization: remove unnecessary personal details before indexing.\n"
+            "• TrustRAG also scrubs obvious API keys, tokens, SSNs, and Luhn-valid card numbers from generated replies as a safeguard."
+        ),
+    ),
 )
 
 # Featured prompts shown in the Chat UI for one-click fast & security replies.
@@ -550,13 +666,15 @@ def match_fast_reply(question: str) -> Optional[FastReply]:
     return None
 
 
-def get_quick_replies() -> List[Dict[str, str]]:
+def get_quick_replies(category: Optional[str] = None) -> List[Dict[str, str]]:
     """Return curated quick-reply prompts for the frontend UI."""
     by_id = {reply.id: reply for reply in FAST_REPLIES}
     items: List[Dict[str, str]] = []
     for reply_id, prompt in FEATURED_QUICK_REPLIES:
         reply = by_id.get(reply_id)
         if reply is None:
+            continue
+        if category and reply.category != category:
             continue
         items.append(
             {
@@ -567,6 +685,14 @@ def get_quick_replies() -> List[Dict[str, str]]:
             }
         )
     return items
+
+
+def list_fast_reply_categories() -> Dict[str, int]:
+    """Return a count of built-in fast replies grouped by category."""
+    counts: Dict[str, int] = {}
+    for reply in FAST_REPLIES:
+        counts[reply.category] = counts.get(reply.category, 0) + 1
+    return counts
 
 
 class QueryCache:
