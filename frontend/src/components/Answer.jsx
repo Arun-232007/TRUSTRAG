@@ -1,4 +1,7 @@
+import { useState } from "react";
 import {
+    Check,
+    Copy,
     ShieldCheck,
     ShieldAlert,
     Sparkles,
@@ -17,6 +20,19 @@ function Answer({
     securityFlag = null,
     onCitationClick,
 }) {
+    const [copied, setCopied] = useState(false);
+
+    const handleCopy = async () => {
+        if (!text || !navigator?.clipboard?.writeText) return;
+        try {
+            await navigator.clipboard.writeText(text);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1800);
+        } catch {
+            // Clipboard permission unavailable
+        }
+    };
+
     // Parse [1], [2] into clickable citation links
     const renderText = (content) => {
         if (!content) return null;
@@ -133,12 +149,37 @@ function Answer({
                     </div>
                 </div>
 
-                <ConfidenceBadge
-                    grounded={grounded}
-                    responseType={responseType}
-                    cached={cached}
-                    latencyMs={latencyMs}
-                />
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <ConfidenceBadge
+                        grounded={grounded}
+                        responseType={responseType}
+                        cached={cached}
+                        latencyMs={latencyMs}
+                    />
+                    {text && (
+                        <button
+                            type="button"
+                            onClick={handleCopy}
+                            title="Copy answer"
+                            style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "5px",
+                                padding: "5px 10px",
+                                borderRadius: "999px",
+                                border: "1px solid #e2e8f0",
+                                background: "#ffffff",
+                                color: "#475569",
+                                fontSize: "0.75em",
+                                fontWeight: 600,
+                                cursor: "pointer",
+                            }}
+                        >
+                            {copied ? <Check size={13} /> : <Copy size={13} />}
+                            {copied ? "Copied" : "Copy"}
+                        </button>
+                    )}
+                </div>
             </div>
 
             <div className="answer-body" style={{ padding: '20px' }}>

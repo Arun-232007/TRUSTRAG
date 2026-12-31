@@ -76,6 +76,7 @@ function Chat({ initialQuestion = "", onInitialQuestionConsumed }) {
     const [sources, setSources] = useState([]);
     const [error, setError] = useState("");
     const [quickReplies, setQuickReplies] = useState(DEFAULT_QUICK_REPLIES);
+    const [quickCategory, setQuickCategory] = useState("all");
 
     useEffect(() => {
         let active = true;
@@ -279,18 +280,59 @@ function Chat({ initialQuestion = "", onInitialQuestionConsumed }) {
                     </div>
 
                     <div style={{ marginTop: "20px", width: "100%" }}>
-                        <span
-                            className="eyebrow"
+                        <div
                             style={{
-                                display: "inline-flex",
+                                display: "flex",
                                 alignItems: "center",
-                                gap: "6px",
+                                justifyContent: "center",
+                                gap: "10px",
+                                flexWrap: "wrap",
                                 marginBottom: "10px",
                             }}
                         >
-                            <Zap size={13} />
-                            FAST SECURITY &amp; HELP REPLIES
-                        </span>
+                            <span
+                                className="eyebrow"
+                                style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "6px",
+                                    marginBottom: 0,
+                                }}
+                            >
+                                <Zap size={13} />
+                                FAST SECURITY &amp; HELP REPLIES
+                            </span>
+
+                            {[
+                                { id: "all", label: "All" },
+                                { id: "security", label: "Security" },
+                                { id: "help", label: "Help" },
+                            ].map((tab) => (
+                                <button
+                                    key={tab.id}
+                                    type="button"
+                                    onClick={() => setQuickCategory(tab.id)}
+                                    style={{
+                                        padding: "3px 10px",
+                                        borderRadius: "999px",
+                                        fontSize: "11px",
+                                        fontWeight: 600,
+                                        cursor: "pointer",
+                                        border: "1px solid var(--border)",
+                                        background:
+                                            quickCategory === tab.id
+                                                ? "var(--primary)"
+                                                : "var(--surface)",
+                                        color:
+                                            quickCategory === tab.id
+                                                ? "#ffffff"
+                                                : "var(--text-secondary)",
+                                    }}
+                                >
+                                    {tab.label}
+                                </button>
+                            ))}
+                        </div>
 
                         <div
                             style={{
@@ -300,22 +342,28 @@ function Chat({ initialQuestion = "", onInitialQuestionConsumed }) {
                                 gap: "8px",
                             }}
                         >
-                            {quickReplies.map((item) => (
-                                <button
-                                    key={item.id}
-                                    type="button"
-                                    className="chat-mode"
-                                    onClick={() => sendQuickReply(item.prompt)}
-                                    title={item.prompt}
-                                >
-                                    {item.category === "security" ? (
-                                        <ShieldCheck size={14} />
-                                    ) : (
-                                        <Zap size={14} />
-                                    )}
-                                    {item.label}
-                                </button>
-                            ))}
+                            {quickReplies
+                                .filter(
+                                    (item) =>
+                                        quickCategory === "all" ||
+                                        item.category === quickCategory
+                                )
+                                .map((item) => (
+                                    <button
+                                        key={item.id}
+                                        type="button"
+                                        className="chat-mode"
+                                        onClick={() => sendQuickReply(item.prompt)}
+                                        title={item.prompt}
+                                    >
+                                        {item.category === "security" ? (
+                                            <ShieldCheck size={14} />
+                                        ) : (
+                                            <Zap size={14} />
+                                        )}
+                                        {item.label}
+                                    </button>
+                                ))}
                         </div>
                     </div>
 

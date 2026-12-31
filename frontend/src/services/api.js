@@ -40,8 +40,16 @@ export const api = {
   /** GET /documents -> { documents: string[] } */
   listDocuments: () => request("/documents"),
 
-  /** GET /quick-replies -> { quick_replies: [{id, category, label, prompt}] } */
-  quickReplies: () => request("/quick-replies"),
+  /** GET /stats -> non-secret document, index, cache, and fast-reply counts */
+  stats: () => request("/stats"),
+
+  /** GET /quick-replies -> { quick_replies: [{id, category, label, prompt}], categories } */
+  quickReplies: (category) =>
+    request(
+      category
+        ? `/quick-replies?category=${encodeURIComponent(category)}`
+        : "/quick-replies"
+    ),
 
   /**
    * POST /query -> {
