@@ -8,9 +8,10 @@ Run from inside backend/ (or member1-rag/ during dev):
     uvicorn main:app --reload --port 8000
 
 Endpoints:
-    GET  /health              -> liveness check
+    GET  /health              -> liveness & non-secret runtime diagnostics
     GET  /documents           -> list indexed documents
     GET  /quick-replies       -> curated fast-reply & security quick questions
+    POST /cache/clear         -> flush cached RAG query responses
     POST /upload              -> upload one or more validated PDFs, rebuild index
     POST /query               -> ask a question, get a cited/fast/guarded answer
     POST /rebuild             -> force a full re-index and clear query cache
@@ -20,7 +21,7 @@ import os
 from typing import List, Optional
 
 from dotenv import load_dotenv, find_dotenv
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -31,6 +32,7 @@ load_dotenv(find_dotenv())
 from document_processor import DocumentProcessor
 from fast_replies import get_quick_replies
 from rag import RAGPipeline
+from rate_limit import SlidingWindowRateLimiter
 from security import (
     MAX_UPLOAD_SIZE_BYTES,
     is_valid_pdf_header,
@@ -40,16 +42,58 @@ from security import (
 DOCUMENTS_DIR = os.getenv("DOCUMENTS_DIR", "documents")
 VECTOR_STORE_PATH = os.getenv("VECTOR_STORE_PATH", "data/vector_store")
 
-app = FastAPI(title="TrustRAG API", version="1.0.0")
+_DEFAULT_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
+CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", _DEFAULT_ORIGINS).split(",")
+    if origin.strip()
+]
 
-# Allow the Vite dev server (default port 5173) and CRA (3000) to call this API.
+QUERY_RATE_LIMIT = int(os.getenv("RATE_LIMIT_QUERY_PER_MIN", "60"))
+ADMIN_RATE_LIMIT = int(os.getenv("RATE_LIMIT_ADMIN_PER_MIN", "15"))
+
+app = FastAPI(title="TrustRAG API", version="1.1.0")
+
+# Allow configured local/production frontend origins (never allow credentials with '*').
+allow_all = CORS_ORIGINS == ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # tighten to your frontend's origin before deploying
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=not allow_all,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    """Attach standard HTTP security headers to every API response."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Permissions-Policy",
+        "camera=(), microphone=(), geolocation=()",
+    )
+    response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
+query_limiter = SlidingWindowRateLimiter(max_requests=QUERY_RATE_LIMIT, window_seconds=60.0)
+admin_limiter = SlidingWindowRateLimiter(max_requests=ADMIN_RATE_LIMIT, window_seconds=60.0)
+
+
+def _enforce_rate_limit(request: Request, limiter: SlidingWindowRateLimiter) -> None:
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, retry_after = limiter.allow(client_ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit exceeded. Please wait before trying again.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
 
 pipeline = RAGPipeline(documents_dir=DOCUMENTS_DIR, vector_store_path=VECTOR_STORE_PATH)
 
@@ -80,7 +124,13 @@ class QueryResponse(BaseModel):
 # --------------------------------------------------------------------------- routes
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    llm_info = pipeline.llm.info() if hasattr(pipeline.llm, "info") else {}
+    return {
+        "status": "ok",
+        "index_loaded": pipeline.retriever is not None,
+        "cache_entries": len(pipeline.cache),
+        "llm_backend": llm_info.get("backend"),
+    }
 
 
 @app.get("/documents")
@@ -95,9 +145,19 @@ def quick_replies():
     return {"quick_replies": get_quick_replies()}
 
 
+@app.post("/cache/clear")
+def clear_cache(request: Request):
+    """Flush cached RAG responses without rebuilding the FAISS index."""
+    _enforce_rate_limit(request, admin_limiter)
+    cleared = len(pipeline.cache)
+    pipeline.cache.clear()
+    return {"status": "cache cleared", "cleared": cleared}
+
+
 @app.post("/upload")
-async def upload_documents(files: List[UploadFile] = File(...)):
+async def upload_documents(request: Request, files: List[UploadFile] = File(...)):
     """Used by Upload.jsx. Validates & saves PDFs, then rebuilds the vector index."""
+    _enforce_rate_limit(request, admin_limiter)
     os.makedirs(DOCUMENTS_DIR, exist_ok=True)
     docs_root = os.path.realpath(DOCUMENTS_DIR)
     saved = []
@@ -149,26 +209,43 @@ async def upload_documents(files: List[UploadFile] = File(...)):
 
         saved.append(safe_name)
 
-    pipeline.build_index()
+    try:
+        pipeline.build_index()
+    except Exception:
+        raise HTTPException(500, "Uploaded files were saved, but index rebuild failed.")
+
     return {"uploaded": saved, "status": "index rebuilt"}
 
 
 @app.post("/rebuild")
-def rebuild_index():
-    pipeline.build_index()
+def rebuild_index(request: Request):
+    _enforce_rate_limit(request, admin_limiter)
+    try:
+        pipeline.build_index()
+    except FileNotFoundError:
+        raise HTTPException(404, "Documents directory not found.")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception:
+        raise HTTPException(500, "Index rebuild failed.")
     return {"status": "index rebuilt"}
 
 
 @app.post("/query", response_model=QueryResponse)
-def query(request: QueryRequest):
+def query(req: Request, request: QueryRequest):
     """Used by Chat.jsx. Returns a cited, fast, cached, or security-guarded answer."""
+    _enforce_rate_limit(req, query_limiter)
     if not request.question.strip():
         raise HTTPException(400, "question must not be empty")
 
     if request.top_k is not None and not 1 <= request.top_k <= 20:
         raise HTTPException(400, "top_k must be between 1 and 20")
 
-    result = pipeline.query(request.question, top_k=request.top_k)
+    try:
+        result = pipeline.query(request.question, top_k=request.top_k)
+    except Exception:
+        raise HTTPException(500, "Unable to process query right now. Please try again.")
+
     return QueryResponse(
         answer=result.answer,
         sources=[
