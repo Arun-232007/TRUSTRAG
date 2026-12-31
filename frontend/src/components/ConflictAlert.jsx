@@ -3,7 +3,11 @@ import {
     Info,
 } from "lucide-react";
 
-function ConflictAlert() {
+function ConflictAlert({
+    title = "Verification notice",
+    badge = "Version-aware retrieval enabled",
+    message = "TrustRAG checked multiple policy sources before generating this answer. No unresolved conflict was used as the basis for the response.",
+}) {
     return (
         <div className="conflict-alert">
             <div className="conflict-alert-icon">
@@ -12,18 +16,12 @@ function ConflictAlert() {
 
             <div className="conflict-alert-content">
                 <div className="conflict-alert-title">
-                    <strong>Verification notice</strong>
+                    <strong>{title}</strong>
 
-                    <span>
-                        Version-aware retrieval enabled
-                    </span>
+                    <span>{badge}</span>
                 </div>
 
-                <p>
-                    TrustRAG checked multiple policy sources before
-                    generating this answer. No unresolved conflict was
-                    used as the basis for the response.
-                </p>
+                <p>{message}</p>
             </div>
 
             <Info size={18} />

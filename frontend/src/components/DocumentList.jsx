@@ -703,8 +703,8 @@ function DocumentList() {
                                     lineHeight: 1.6,
                                 }}
                             >
-                                Add a PDF or DOCX file to the TrustRAG knowledge
-                                repository.
+                                Add a validated PDF file (max 20 MB) to the
+                                TrustRAG knowledge repository.
                             </p>
 
                             <label
@@ -734,7 +734,7 @@ function DocumentList() {
                                     fontSize: "12px",
                                 }}
                             >
-                                Supported formats: PDF, DOC, DOCX
+                                Supported format: PDF only (max 20 MB)
                             </div>
                         </div>
                     </div>

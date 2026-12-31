@@ -109,8 +109,8 @@ function Upload({ setActivePage }) {
                         </h2>
 
                         <p>
-                            Upload official PDF or DOCX documents.
-                            TrustRAG will process and index the content.
+                            Upload official PDF documents (max 20 MB each).
+                            TrustRAG validates and indexes the content.
                         </p>
 
                         <label className="file-select-button">
@@ -125,7 +125,7 @@ function Upload({ setActivePage }) {
                         </label>
 
                         <span className="upload-format">
-                            Supported formats: PDF
+                            Supported format: PDF only (max 20 MB per file)
                         </span>
 
                     </div>
