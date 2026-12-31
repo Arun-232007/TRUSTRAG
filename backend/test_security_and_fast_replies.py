@@ -12,7 +12,10 @@ Run from backend/:
 import time
 import unittest
 
+from chunking import chunk_text
 from fast_replies import QueryCache, get_quick_replies, match_fast_reply
+from llm import LLM, _is_retryable_error, validate_ollama_host
+from rate_limit import SlidingWindowRateLimiter
 from security import (
     MAX_QUERY_LENGTH,
     check_query_security,
@@ -173,6 +176,62 @@ class FastReplyAndCacheTests(unittest.TestCase):
         cache.set("Fourth?", {"answer": "4"})
         cache.clear()
         self.assertEqual(len(cache), 0)
+
+
+class RateLimitChunkingAndLLMTests(unittest.TestCase):
+    def test_sliding_window_rate_limiter(self):
+        limiter = SlidingWindowRateLimiter(max_requests=2, window_seconds=0.15)
+        self.assertEqual(limiter.allow("127.0.0.1"), (True, 0))
+        self.assertEqual(limiter.allow("127.0.0.1"), (True, 0))
+        allowed, retry_after = limiter.allow("127.0.0.1")
+        self.assertFalse(allowed)
+        self.assertGreaterEqual(retry_after, 1)
+
+        # Separate client IP is independent
+        self.assertEqual(limiter.allow("10.0.0.2"), (True, 0))
+
+        # Window resets after expiry
+        time.sleep(0.18)
+        self.assertEqual(limiter.allow("127.0.0.1"), (True, 0))
+
+    def test_chunk_text_splits_oversized_sentence(self):
+        long_sentence = " ".join(f"word{i}" for i in range(120))
+        chunks = chunk_text(long_sentence, chunk_size=50, overlap=10)
+        self.assertGreater(len(chunks), 2)
+        for chunk in chunks:
+            self.assertLessEqual(len(chunk.split()), 50)
+        # Verify overlap exists between consecutive chunks
+        self.assertIn("word45", chunks[1])
+
+    def test_validate_ollama_host(self):
+        self.assertEqual(validate_ollama_host("http://localhost:11434/"), "http://localhost:11434")
+        self.assertEqual(validate_ollama_host("https://ollama.internal:11434"), "https://ollama.internal:11434")
+        for bad in ("file:///etc/passwd", "ftp://example.com", "localhost:11434", ""):
+            with self.assertRaises(ValueError):
+                validate_ollama_host(bad)
+
+    def test_llm_retry_and_empty_response(self):
+        class TransientError(Exception):
+            status_code = 429
+
+        self.assertTrue(_is_retryable_error(TransientError("rate limit")))
+        self.assertFalse(_is_retryable_error(ValueError("bad request")))
+
+        llm = LLM.__new__(LLM)
+        llm.use_ollama = False
+        llm.max_retries = 1
+
+        attempts = {"count": 0}
+
+        def flaky(_s, _u, _t):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise TransientError("temporary")
+            return "recovered"
+
+        llm._generate_groq = flaky
+        self.assertEqual(llm.generate("sys", "user", temperature=5.0), "recovered")
+        self.assertEqual(attempts["count"], 2)
 
 
 if __name__ == "__main__":

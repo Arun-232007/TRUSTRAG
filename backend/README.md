@@ -20,13 +20,17 @@ Pipeline: `PDFs -> extract text -> chunk -> embed -> vector store -> retrieve ->
 | File | Purpose |
 |---|---|
 | `document_processor.py` | Extracts text from PDFs, page by page |
-| `chunking.py` | Splits page text into overlapping, citable chunks |
+| `chunking.py` | Splits page text into overlapping, citable chunks (splitting oversized sentences cleanly) |
 | `embeddings.py` | Local sentence-transformer embeddings (no API key) |
 | `vector_store.py` | FAISS index + metadata, with save/load |
 | `retriever.py` | Embeds a query, searches the store, filters by relevance |
-| `llm.py` | Calls Llama-3 (via Groq, or Ollama for offline mode) |
+| `security.py` | Prompt-injection/secret/XSS/SQLi screening, output redaction, PDF upload checks |
+| `fast_replies.py` | Instant built-in replies (greetings, help, security Q&A) and LRU+TTL query cache |
+| `rate_limit.py` | Per-client sliding-window rate limiter |
+| `llm.py` | Calls Llama-3 / Groq (or Ollama offline) with timeouts, retries, and URL validation |
 | `rag.py` | Orchestrates the whole pipeline; CLI entry point |
-| `main.py` | FastAPI server exposing `/query`, `/upload`, `/documents`, `/rebuild` for the frontend |
+| `main.py` | FastAPI server exposing `/health`, `/documents`, `/quick-replies`, `/query`, `/upload`, `/rebuild`, `/cache/clear` |
+| `test_security_and_fast_replies.py` | Stdlib unit tests for security, fast replies, cache, rate limiter, chunking, and LLM helpers |
 
 ## Fitting into the full `TrustRAG/` project
 

@@ -28,14 +28,19 @@ data/vector_store/
 
 import os
 
+from dotenv import load_dotenv
+
 from document_processor import DocumentProcessor
 from chunking import chunk_documents
 from embeddings import EmbeddingModel
 from vector_store import VectorStore
 
+load_dotenv()
 
-DOCUMENTS_DIR = "documents"
-VECTOR_STORE_DIR = "data/vector_store"
+DOCUMENTS_DIR = os.getenv("DOCUMENTS_DIR", "documents")
+VECTOR_STORE_DIR = os.getenv("VECTOR_STORE_PATH", "data/vector_store")
+CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "500"))
+CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "80"))
 
 
 def build_index():
@@ -86,8 +91,8 @@ def build_index():
 
     chunks = chunk_documents(
         pages,
-        chunk_size=500,
-        overlap=80
+        chunk_size=CHUNK_SIZE,
+        overlap=CHUNK_OVERLAP
     )
 
     if not chunks:
