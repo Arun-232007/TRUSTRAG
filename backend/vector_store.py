@@ -164,26 +164,17 @@ class VectorStore:
             exist_ok=True
         )
 
-        # Save FAISS index
-        faiss.write_index(
-            self.index,
-            os.path.join(
-                path,
-                "index.faiss"
-            )
-        )
+        # Write to temp files first, then atomically replace so crashes
+        # during re-indexing never leave a corrupted/partial vector store.
+        index_path = os.path.join(path, "index.faiss")
+        index_tmp = f"{index_path}.tmp"
+        faiss.write_index(self.index, index_tmp)
+        os.replace(index_tmp, index_path)
 
-        # Save metadata
-        metadata_path = os.path.join(
-            path,
-            "metadata.pkl"
-        )
+        metadata_path = os.path.join(path, "metadata.pkl")
+        metadata_tmp = f"{metadata_path}.tmp"
 
-        with open(
-            metadata_path,
-            "wb"
-        ) as f:
-
+        with open(metadata_tmp, "wb") as f:
             pickle.dump(
                 {
                     "dimension": self.dimension,
@@ -191,6 +182,7 @@ class VectorStore:
                 },
                 f
             )
+        os.replace(metadata_tmp, metadata_path)
 
     @classmethod
     def load(
@@ -228,18 +220,21 @@ class VectorStore:
                 f"FAISS index not found: {index_path}"
             )
 
-        # Load metadata
-        with open(
-            metadata_path,
-            "rb"
-        ) as f:
-
+        # Load metadata and verify structure
+        with open(metadata_path, "rb") as f:
             data = pickle.load(f)
 
+        if not isinstance(data, dict) or "dimension" not in data or "metadata" not in data:
+            raise ValueError("Invalid metadata store structure.")
+
+        if not isinstance(data["dimension"], int) or data["dimension"] <= 0:
+            raise ValueError("Invalid embedding dimension in metadata store.")
+
+        if not isinstance(data["metadata"], list):
+            raise ValueError("Invalid metadata entries list in vector store.")
+
         # Create store
-        store = cls(
-            dimension=data["dimension"]
-        )
+        store = cls(dimension=data["dimension"])
 
         # Load FAISS index
         store.index = faiss.read_index(
