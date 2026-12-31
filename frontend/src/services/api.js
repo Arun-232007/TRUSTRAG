@@ -40,8 +40,19 @@ export const api = {
   /** GET /documents -> { documents: string[] } */
   listDocuments: () => request("/documents"),
 
+  /** GET /quick-replies -> { quick_replies: [{id, category, label, prompt}] } */
+  quickReplies: () => request("/quick-replies"),
+
   /**
-   * POST /query -> { answer, sources: [{source, page, score, text}], grounded }
+   * POST /query -> {
+   *   answer,
+   *   sources: [{source, page, score, text}],
+   *   grounded,
+   *   response_type,
+   *   cached,
+   *   latency_ms,
+   *   security_flag
+   * }
    */
   query: (question, topK) =>
     request("/query", {

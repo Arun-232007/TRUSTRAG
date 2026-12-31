@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
     Search,
@@ -12,10 +12,50 @@ import {
     Clock3,
     Database,
     GitCompare,
+    Zap,
 } from "lucide-react";
 
 import api from "../services/api";
 import Answer from "./Answer";
+
+const DEFAULT_QUICK_REPLIES = [
+    {
+        id: "sec_prompt_injection",
+        category: "security",
+        label: "Prompt injection defense",
+        prompt: "How does TrustRAG defend against prompt injection?",
+    },
+    {
+        id: "sec_data_privacy",
+        category: "security",
+        label: "Data privacy & offline mode",
+        prompt: "Is my data private in TrustRAG?",
+    },
+    {
+        id: "sec_api_key_safety",
+        category: "security",
+        label: "API key & secret hygiene",
+        prompt: "How should API keys and secrets be protected?",
+    },
+    {
+        id: "sec_phishing_safety",
+        category: "security",
+        label: "Spot phishing & scams",
+        prompt: "How can I spot a phishing email?",
+    },
+    {
+        id: "sec_password_hygiene",
+        category: "security",
+        label: "Strong password hygiene",
+        prompt: "What makes a strong password?",
+    },
+    {
+        id: "sec_upload_safety",
+        category: "security",
+        label: "Upload security checks",
+        prompt: "Are uploaded PDFs checked for security?",
+    },
+];
 
 function Chat() {
     const [question, setQuestion] = useState("");
@@ -29,8 +69,29 @@ function Chat() {
     // Real backend response state (replaces the old hardcoded mock data)
     const [answerText, setAnswerText] = useState("");
     const [grounded, setGrounded] = useState(true);
+    const [responseType, setResponseType] = useState("rag");
+    const [cached, setCached] = useState(false);
+    const [latencyMs, setLatencyMs] = useState(null);
+    const [securityFlag, setSecurityFlag] = useState(null);
     const [sources, setSources] = useState([]);
     const [error, setError] = useState("");
+    const [quickReplies, setQuickReplies] = useState(DEFAULT_QUICK_REPLIES);
+
+    useEffect(() => {
+        let active = true;
+        api.quickReplies()
+            .then((data) => {
+                if (active && Array.isArray(data?.quick_replies) && data.quick_replies.length > 0) {
+                    setQuickReplies(data.quick_replies);
+                }
+            })
+            .catch(() => {
+                // Keep built-in fallback quick replies if backend is offline.
+            });
+        return () => {
+            active = false;
+        };
+    }, []);
 
     const suggestions = [
         "Can I write the exam with 68% attendance?",
@@ -39,20 +100,32 @@ function Chat() {
         "What documents support this decision?",
     ];
 
-    const askQuestion = async () => {
-        if (!question.trim()) return;
+    const askQuestion = async (overrideQuestion) => {
+        const textToAsk =
+            typeof overrideQuestion === "string"
+                ? overrideQuestion.trim()
+                : question.trim();
 
-        setSubmittedQuestion(question);
+        if (!textToAsk) return;
+
+        setQuestion(textToAsk);
+        setSubmittedQuestion(textToAsk);
         setShowAnswer(false);
         setSelectedEvidence(null);
         setError("");
         setLoading(true);
 
         try {
-            const result = await api.query(question.trim());
+            const result = await api.query(textToAsk);
 
             setAnswerText(result.answer);
             setGrounded(result.grounded);
+            setResponseType(result.response_type || "rag");
+            setCached(Boolean(result.cached));
+            setLatencyMs(
+                typeof result.latency_ms === "number" ? result.latency_ms : null
+            );
+            setSecurityFlag(result.security_flag || null);
 
             // Map backend {source, page, score, text} -> the shape this UI renders
             setSources(
@@ -78,11 +151,19 @@ function Chat() {
         setQuestion(value);
     };
 
+    const sendQuickReply = (prompt) => {
+        askQuestion(prompt);
+    };
+
     const clearQuestion = () => {
         setQuestion("");
         setSubmittedQuestion("");
         setShowAnswer(false);
         setSelectedEvidence(null);
+        setResponseType("rag");
+        setCached(false);
+        setLatencyMs(null);
+        setSecurityFlag(null);
         setError("");
     };
 
@@ -186,6 +267,47 @@ function Chat() {
 
                     </div>
 
+                    <div style={{ marginTop: "20px", width: "100%" }}>
+                        <span
+                            className="eyebrow"
+                            style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "6px",
+                                marginBottom: "10px",
+                            }}
+                        >
+                            <Zap size={13} />
+                            FAST SECURITY &amp; HELP REPLIES
+                        </span>
+
+                        <div
+                            style={{
+                                display: "flex",
+                                flexWrap: "wrap",
+                                justifyContent: "center",
+                                gap: "8px",
+                            }}
+                        >
+                            {quickReplies.map((item) => (
+                                <button
+                                    key={item.id}
+                                    type="button"
+                                    className="chat-mode"
+                                    onClick={() => sendQuickReply(item.prompt)}
+                                    title={item.prompt}
+                                >
+                                    {item.category === "security" ? (
+                                        <ShieldCheck size={14} />
+                                    ) : (
+                                        <Zap size={14} />
+                                    )}
+                                    {item.label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
                 </div>
             )}
 
@@ -223,7 +345,7 @@ function Chat() {
                     <button
                         type="button"
                         className="ask-button"
-                        onClick={askQuestion}
+                        onClick={() => askQuestion()}
                         disabled={!question.trim() || loading}
                     >
                         Ask
@@ -320,7 +442,20 @@ function Chat() {
                             <strong>{submittedQuestion}</strong>
                         </div>
 
-                        <Answer text={answerText} grounded={grounded} sourceCount={sources.length} onCitationClick={(idx) => { if (idx >= 0 && idx < sources.length) { setSelectedEvidence(sources[idx]); } }} />
+                        <Answer
+                            text={answerText}
+                            grounded={grounded}
+                            sourceCount={sources.length}
+                            responseType={responseType}
+                            cached={cached}
+                            latencyMs={latencyMs}
+                            securityFlag={securityFlag}
+                            onCitationClick={(idx) => {
+                                if (idx >= 0 && idx < sources.length) {
+                                    setSelectedEvidence(sources[idx]);
+                                }
+                            }}
+                        />
 
                         {/* SOURCES */}
 
@@ -349,7 +484,7 @@ function Chat() {
 
                                     {sources.map((source, index) => (
                                         <button
-                                            key={source.title}
+                                            key={`${source.title}-${source.page}-${index}`}
                                             type="button"
                                             className="source-card"
                                             onClick={() =>
