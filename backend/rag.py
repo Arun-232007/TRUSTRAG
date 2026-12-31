@@ -51,7 +51,11 @@ from embeddings import EmbeddingModel
 from vector_store import VectorStore
 from retriever import Retriever, RetrievedChunk
 from llm import LLM
-from security import check_query_security, redact_sensitive_data
+from security import (
+    check_query_security,
+    redact_sensitive_data,
+    sanitize_context_chunk,
+)
 from fast_replies import QueryCache, match_fast_reply
 
 
@@ -376,11 +380,12 @@ class RAGPipeline:
             chunks,
             start=1
         ):
+            safe_text, _ = sanitize_context_chunk(chunk.text)
             parts.append(
                 f"[{i}] "
                 f"(Source: {chunk.source}, "
                 f"page {chunk.page})\n"
-                f"{chunk.text}"
+                f"{safe_text}"
             )
 
         return "\n\n".join(parts)
