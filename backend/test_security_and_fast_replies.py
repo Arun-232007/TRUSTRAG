@@ -13,6 +13,7 @@ import time
 import unittest
 
 from chunking import chunk_text
+from document_processor import _clean_text
 from fast_replies import (
     QueryCache,
     get_quick_replies,
@@ -274,6 +275,39 @@ class ExtendedSecurityAndFastReplyTests(unittest.TestCase):
         cats = list_fast_reply_categories()
         self.assertGreaterEqual(cats.get("security", 0), 15)
         self.assertTrue(all(i["category"] == "security" for i in get_quick_replies(category="security")))
+
+
+class OptimizationTests(unittest.TestCase):
+    def test_cache_and_rate_limiter_metrics(self):
+        cache = QueryCache(max_size=2, ttl_seconds=60.0)
+        cache.set("alpha", "A")
+        self.assertEqual(cache.get("alpha"), "A")
+        self.assertIsNone(cache.get("beta"))
+        stats = cache.stats()
+        self.assertEqual(stats["hits"], 1)
+        self.assertEqual(stats["misses"], 1)
+        self.assertEqual(stats["hit_rate_pct"], 50.0)
+
+        limiter = SlidingWindowRateLimiter(max_requests=3, window_seconds=60.0)
+        self.assertEqual(limiter.remaining("ip1"), 3)
+        limiter.allow("ip1")
+        self.assertEqual(limiter.remaining("ip1"), 2)
+        self.assertEqual(limiter.stats()["total_calls"], 1)
+
+    def test_clean_text_unicode_and_whitespace(self):
+        raw = "Line\u00a0one\r\n\u200b\r\n\r\n\r\nLine\t\ttwo"
+        self.assertEqual(_clean_text(raw), "Line one\n\nLine two")
+        self.assertEqual(_clean_text(""), "")
+
+    def test_redact_fast_path_skips_clean_prose(self):
+        prose = "Students must maintain minimum attendance as approved by the academic council."
+        self.assertEqual(redact_sensitive_data(prose), (prose, False))
+
+    def test_chunk_text_empty_and_bounded(self):
+        self.assertEqual(chunk_text("   \n  "), [])
+        text = "One two three. Four five six. Seven eight nine."
+        chunks = chunk_text(text, chunk_size=6, overlap=2)
+        self.assertTrue(all(len(c.split()) <= 6 for c in chunks))
 
 
 if __name__ == "__main__":
