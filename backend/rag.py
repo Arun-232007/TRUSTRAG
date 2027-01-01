@@ -370,25 +370,16 @@ class RAGPipeline:
         chunks: List[RetrievedChunk]
     ) -> str:
         """
-        Convert retrieved chunks into numbered context
-        for the LLM.
+        Convert retrieved chunks into numbered context for the LLM.
         """
+        return "\n\n".join(
+            f"[{i}] (Source: {chunk.source}, page {chunk.page})\n{sanitize_context_chunk(chunk.text)[0]}"
+            for i, chunk in enumerate(chunks, start=1)
+        )
 
-        parts = []
-
-        for i, chunk in enumerate(
-            chunks,
-            start=1
-        ):
-            safe_text, _ = sanitize_context_chunk(chunk.text)
-            parts.append(
-                f"[{i}] "
-                f"(Source: {chunk.source}, "
-                f"page {chunk.page})\n"
-                f"{safe_text}"
-            )
-
-        return "\n\n".join(parts)
+    def cache_stats(self) -> dict:
+        """Return cache hit/miss/eviction metrics for diagnostics."""
+        return self.cache.stats()
 
     # ============================================================
     # QUERY
@@ -513,12 +504,13 @@ class RAGPipeline:
         )
         answer_text, was_redacted = redact_sensitive_data(raw_answer)
 
+        elapsed_ms = _elapsed_ms()
         result = RAGAnswer(
             answer=answer_text,
             sources=retrieved,
             grounded=True,
             response_type="rag",
-            latency_ms=_elapsed_ms(),
+            latency_ms=elapsed_ms,
             security_flag="secret_redacted" if was_redacted else None,
         )
 
