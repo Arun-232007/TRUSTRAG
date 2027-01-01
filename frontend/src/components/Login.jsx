@@ -8,7 +8,11 @@ import {
     Sparkles,
     AlertCircle,
     CheckCircle2,
+    Eye,
+    EyeOff,
 } from "lucide-react";
+
+import { constantTimeEqual, generateSalt, hashPassword } from "../utils/crypto";
 
 function Login({ onLogin }) {
     const [isRegister, setIsRegister] = useState(false);
@@ -16,6 +20,7 @@ function Login({ onLogin }) {
     const [name, setName] = useState("");
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
+    const [showPassword, setShowPassword] = useState(false);
     const [role, setRole] = useState("User");
 
     const [error, setError] = useState("");
@@ -26,7 +31,7 @@ function Login({ onLogin }) {
         setSuccess("");
     };
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
 
         resetMessages();
@@ -45,8 +50,8 @@ function Login({ onLogin }) {
                 return;
             }
 
-            if (password.length < 6) {
-                setError("Password must contain at least 6 characters.");
+            if (password.length < 8) {
+                setError("Password must contain at least 8 characters.");
                 return;
             }
 
@@ -65,10 +70,21 @@ function Login({ onLogin }) {
                 return;
             }
 
+            let salt = "";
+            let passwordHash = "";
+            try {
+                salt = generateSalt();
+                passwordHash = await hashPassword(password, salt);
+            } catch (err) {
+                setError(err.message);
+                return;
+            }
+
             const newUser = {
                 name: name.trim(),
                 email: normalizedEmail,
-                password,
+                salt,
+                passwordHash,
                 role,
             };
 
@@ -78,7 +94,7 @@ function Login({ onLogin }) {
             );
 
             setSuccess(
-                "Account created successfully. Please sign in."
+                "Account created securely. Please sign in."
             );
 
             // Go back to login.
@@ -95,14 +111,47 @@ function Login({ onLogin }) {
             localStorage.getItem("trustrag_users") || "[]"
         );
 
-        const matchedUser = existingUsers.find(
+        const candidate = existingUsers.find(
             (user) =>
                 user.email === normalizedEmail &&
-                user.password === password &&
                 user.role === role
         );
 
-        if (!matchedUser) {
+        if (!candidate) {
+            setError(
+                "Invalid email, password, or role. Please register first."
+            );
+            return;
+        }
+
+        let valid = false;
+        if (candidate.passwordHash && candidate.salt) {
+            try {
+                const attemptHash = await hashPassword(password, candidate.salt);
+                valid = constantTimeEqual(attemptHash, candidate.passwordHash);
+            } catch (err) {
+                setError(err.message);
+                return;
+            }
+        } else if (typeof candidate.password === "string") {
+            valid = constantTimeEqual(password, candidate.password);
+            if (valid) {
+                try {
+                    const salt = generateSalt();
+                    const passwordHash = await hashPassword(password, salt);
+                    const upgraded = existingUsers.map((u) =>
+                        u.email === candidate.email && u.role === candidate.role
+                            ? { name: u.name, email: u.email, role: u.role, salt, passwordHash }
+                            : u
+                    );
+                    localStorage.setItem("trustrag_users", JSON.stringify(upgraded));
+                } catch {
+                    // Keep demo login working if hashing fails unexpectedly
+                }
+            }
+        }
+
+        if (!valid) {
             setError(
                 "Invalid email, password, or role. Please register first."
             );
@@ -110,7 +159,7 @@ function Login({ onLogin }) {
         }
 
         // Correct login
-        onLogin(matchedUser.role);
+        onLogin(candidate.role);
     };
 
     const switchMode = () => {
@@ -271,14 +320,32 @@ function Login({ onLogin }) {
                                 <Lock size={17} />
 
                                 <input
-                                    type="password"
-                                    placeholder="Enter password"
+                                    type={showPassword ? "text" : "password"}
+                                    placeholder={isRegister ? "At least 8 characters" : "Enter password"}
+                                    autoComplete={isRegister ? "new-password" : "current-password"}
                                     value={password}
                                     onChange={(e) =>
                                         setPassword(e.target.value)
                                     }
                                     required
                                 />
+
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPassword((prev) => !prev)}
+                                    aria-label={showPassword ? "Hide password" : "Show password"}
+                                    style={{
+                                        border: "none",
+                                        background: "transparent",
+                                        color: "var(--text-muted)",
+                                        cursor: "pointer",
+                                        display: "flex",
+                                        alignItems: "center",
+                                        padding: 0,
+                                    }}
+                                >
+                                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                                </button>
                             </div>
                         </div>
 
