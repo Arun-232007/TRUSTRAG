@@ -615,12 +615,40 @@ FEATURED_QUICK_REPLIES: Tuple[Tuple[str, str], ...] = (
 )
 
 _PUNCT_RE = re.compile(r"[^\w\s\-/.]")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+# Pre-computed lookup structures for O(1) exact matching and fast keyword scans.
+_FAST_REPLY_BY_ID: Dict[str, FastReply] = {r.id: r for r in FAST_REPLIES}
+_EXACT_TRIGGER_MAP: Dict[str, FastReply] = {
+    trigger: reply
+    for reply in FAST_REPLIES
+    for trigger in reply.exact_triggers
+}
+_PHRASE_TRIGGERS_SORTED: Tuple[Tuple[str, FastReply], ...] = tuple(
+    sorted(
+        (
+            (phrase, reply)
+            for reply in FAST_REPLIES
+            for phrase in reply.phrase_triggers
+        ),
+        key=lambda item: len(item[0]),
+        reverse=True,
+    )
+)
+_COMPILED_KEYWORD_GROUPS: Tuple[Tuple[Tuple[re.Pattern[str], ...], FastReply], ...] = tuple(
+    (tuple(re.compile(rf"\b{re.escape(kw)}") for kw in group), reply)
+    for reply in FAST_REPLIES
+    for group in reply.keyword_groups
+)
+_CATEGORY_COUNTS: Dict[str, int] = {}
+for _r in FAST_REPLIES:
+    _CATEGORY_COUNTS[_r.category] = _CATEGORY_COUNTS.get(_r.category, 0) + 1
 
 
 def _normalize(text: str) -> str:
     lowered = text.lower().strip()
     lowered = _PUNCT_RE.sub(" ", lowered)
-    return re.sub(r"\s+", " ", lowered).strip()
+    return _WHITESPACE_RE.sub(" ", lowered).strip()
 
 
 def match_fast_reply(question: str) -> Optional[FastReply]:
@@ -628,50 +656,38 @@ def match_fast_reply(question: str) -> Optional[FastReply]:
     Match a user question against the built-in fast replies.
 
     Matching order:
-    1. Exact normalized trigger match (prevents short greetings like 'hi'
-       from falsely matching inside longer policy questions).
-    2. Longest multi-word phrase match.
-    3. Keyword-group match (all keywords in any group must appear in a
-       concise query of <= 14 words).
+    1. O(1) exact normalized trigger lookup.
+    2. Longest pre-sorted multi-word phrase match.
+    3. Pre-compiled keyword-group match for concise queries (<= 14 words).
     """
     norm = _normalize(question)
     if not norm:
         return None
 
-    # 1. Exact match
-    for reply in FAST_REPLIES:
-        if norm in reply.exact_triggers:
+    # 1. Exact O(1) lookup
+    exact = _EXACT_TRIGGER_MAP.get(norm)
+    if exact is not None:
+        return exact
+
+    # 2. Pre-sorted longest phrase match (first match is guaranteed longest)
+    for phrase, reply in _PHRASE_TRIGGERS_SORTED:
+        if phrase in norm:
             return reply
 
-    # 2. Longest phrase match
-    best_phrase_reply: Optional[FastReply] = None
-    best_phrase_len = 0
-    for reply in FAST_REPLIES:
-        for phrase in reply.phrase_triggers:
-            if phrase in norm and len(phrase) > best_phrase_len:
-                best_phrase_len = len(phrase)
-                best_phrase_reply = reply
-
-    if best_phrase_reply is not None:
-        return best_phrase_reply
-
-    # 3. Keyword-group match for short questions
-    words = norm.split()
-    if len(words) <= 14:
-        for reply in FAST_REPLIES:
-            for group in reply.keyword_groups:
-                if all(re.search(rf"\b{re.escape(kw)}", norm) for kw in group):
-                    return reply
+    # 3. Pre-compiled keyword-group match for short questions
+    if len(norm.split()) <= 14:
+        for patterns, reply in _COMPILED_KEYWORD_GROUPS:
+            if all(p.search(norm) for p in patterns):
+                return reply
 
     return None
 
 
 def get_quick_replies(category: Optional[str] = None) -> List[Dict[str, str]]:
     """Return curated quick-reply prompts for the frontend UI."""
-    by_id = {reply.id: reply for reply in FAST_REPLIES}
     items: List[Dict[str, str]] = []
     for reply_id, prompt in FEATURED_QUICK_REPLIES:
-        reply = by_id.get(reply_id)
+        reply = _FAST_REPLY_BY_ID.get(reply_id)
         if reply is None:
             continue
         if category and reply.category != category:
@@ -688,11 +704,8 @@ def get_quick_replies(category: Optional[str] = None) -> List[Dict[str, str]]:
 
 
 def list_fast_reply_categories() -> Dict[str, int]:
-    """Return a count of built-in fast replies grouped by category."""
-    counts: Dict[str, int] = {}
-    for reply in FAST_REPLIES:
-        counts[reply.category] = counts.get(reply.category, 0) + 1
-    return counts
+    """Return a copy of built-in fast reply counts grouped by category."""
+    return dict(_CATEGORY_COUNTS)
 
 
 class QueryCache:
@@ -703,9 +716,18 @@ class QueryCache:
         self.ttl_seconds = ttl_seconds
         self._store: OrderedDict[Tuple[str, Optional[int]], Tuple[float, Any]] = OrderedDict()
         self._lock = threading.Lock()
+        self._hits = 0
+        self._misses = 0
+        self._evictions = 0
 
     def _make_key(self, question: str, top_k: Optional[int]) -> Tuple[str, Optional[int]]:
         return (_normalize(question), top_k)
+
+    def _prune_expired_locked(self, now: float) -> None:
+        expired = [k for k, (expires_at, _) in self._store.items() if now >= expires_at]
+        for k in expired:
+            del self._store[k]
+            self._evictions += 1
 
     def get(self, question: str, top_k: Optional[int] = None) -> Optional[Any]:
         key = self._make_key(question, top_k)
@@ -714,24 +736,45 @@ class QueryCache:
         with self._lock:
             entry = self._store.get(key)
             if entry is None:
+                self._misses += 1
                 return None
             expires_at, value = entry
             if now >= expires_at:
                 del self._store[key]
+                self._misses += 1
+                self._evictions += 1
                 return None
             self._store.move_to_end(key)
+            self._hits += 1
             return value
 
     def set(self, question: str, value: Any, top_k: Optional[int] = None) -> None:
         key = self._make_key(question, top_k)
-        expires_at = time.monotonic() + self.ttl_seconds
+        now = time.monotonic()
+        expires_at = now + self.ttl_seconds
 
         with self._lock:
+            if len(self._store) >= self.max_size:
+                self._prune_expired_locked(now)
             if key in self._store:
                 self._store.move_to_end(key)
             self._store[key] = (expires_at, value)
             while len(self._store) > self.max_size:
                 self._store.popitem(last=False)
+                self._evictions += 1
+
+    def stats(self) -> Dict[str, Any]:
+        with self._lock:
+            total = self._hits + self._misses
+            hit_rate = round((self._hits / total) * 100.0, 1) if total else 0.0
+            return {
+                "entries": len(self._store),
+                "max_size": self.max_size,
+                "hits": self._hits,
+                "misses": self._misses,
+                "evictions": self._evictions,
+                "hit_rate_pct": hit_rate,
+            }
 
     def clear(self) -> None:
         with self._lock:
