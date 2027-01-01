@@ -5,7 +5,7 @@
 // to the local dev server started with `uvicorn main:app --reload`.
 // -----------------------------------------------------------------------
 
-const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const BASE_URL = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/+$/, "");
 const DEFAULT_TIMEOUT_MS = 30000;
 
 async function request(path, options = {}) {
@@ -67,6 +67,10 @@ export const api = {
 
   /** GET /stats -> non-secret document, index, cache, and fast-reply counts */
   stats: () => request("/stats"),
+
+  /** GET /security/audit -> sanitized security & query audit summary + events */
+  securityAudit: (limit = 25) =>
+    request(`/security/audit?limit=${encodeURIComponent(limit)}`),
 
   /** GET /quick-replies -> { quick_replies: [{id, category, label, prompt}], categories } */
   quickReplies: (category) =>
