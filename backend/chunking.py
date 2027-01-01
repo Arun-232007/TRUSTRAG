@@ -40,34 +40,47 @@ def chunk_text(text: str, chunk_size: int = 500, overlap: int = 80) -> List[str]
     """
     if chunk_size <= 0:
         raise ValueError("chunk_size must be greater than 0.")
+    if not text or not text.strip():
+        return []
     safe_overlap = max(0, min(overlap, chunk_size - 1))
 
     sentences = split_into_sentences(text)
     chunks: List[str] = []
     current_words: List[str] = []
+    current_len = 0
 
     for sentence in sentences:
         sentence_words = sentence.split()
+        s_len = len(sentence_words)
+        if s_len == 0:
+            continue
 
         # Handle unusually long sentences (e.g., extracted PDF tables/lists)
-        if len(sentence_words) > chunk_size:
+        if s_len > chunk_size:
             if current_words:
                 chunks.append(" ".join(current_words))
                 current_words = []
+                current_len = 0
             step = chunk_size - safe_overlap
-            for start in range(0, len(sentence_words), step):
-                window = sentence_words[start : start + chunk_size]
-                if window:
-                    chunks.append(" ".join(window))
-                if start + chunk_size >= len(sentence_words):
+            for start in range(0, s_len, step):
+                end = min(start + chunk_size, s_len)
+                chunks.append(" ".join(sentence_words[start:end]))
+                if end >= s_len:
                     break
             continue
 
-        if current_words and len(current_words) + len(sentence_words) > chunk_size:
+        if current_len and current_len + s_len > chunk_size:
             chunks.append(" ".join(current_words))
             # carry the tail of the previous chunk forward as overlap
-            current_words = current_words[-safe_overlap:] if safe_overlap > 0 else []
+            if safe_overlap > 0:
+                current_words = current_words[-safe_overlap:]
+                current_len = len(current_words)
+            else:
+                current_words = []
+                current_len = 0
+
         current_words.extend(sentence_words)
+        current_len += s_len
 
     if current_words:
         chunks.append(" ".join(current_words))
