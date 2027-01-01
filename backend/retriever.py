@@ -77,6 +77,8 @@ class Retriever:
                 "SCORE_THRESHOLD must be between 0.0 and 1.0."
             )
 
+        self._source_stats_cache: dict[str, int] | None = None
+
     def retrieve(
         self,
         query: str,
@@ -115,9 +117,9 @@ class Retriever:
         per_source_counts: dict[str, int] = {}
 
         for metadata, score in raw_results:
-            # Ignore chunks below the relevance threshold.
+            # FAISS IndexFlatIP returns descending scores, so stop early below threshold.
             if score < self.score_threshold:
-                continue
+                break
 
             source_name = metadata["source"]
             if per_source_counts.get(source_name, 0) >= self.max_per_source:
@@ -140,12 +142,14 @@ class Retriever:
         return results
 
     def source_stats(self) -> dict[str, int]:
-        """Return indexed chunk counts grouped by source document."""
-        counts: dict[str, int] = {}
-        for item in self.vector_store.metadata:
-            src = item.get("source", "unknown")
-            counts[src] = counts.get(src, 0) + 1
-        return counts
+        """Return cached indexed chunk counts grouped by source document."""
+        if self._source_stats_cache is None:
+            counts: dict[str, int] = {}
+            for item in self.vector_store.metadata:
+                src = item.get("source", "unknown")
+                counts[src] = counts.get(src, 0) + 1
+            self._source_stats_cache = counts
+        return dict(self._source_stats_cache)
 
 
 if __name__ == "__main__":
