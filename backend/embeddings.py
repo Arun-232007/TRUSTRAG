@@ -18,23 +18,26 @@ class EmbeddingModel:
         self.model_name = model_name or os.getenv(
             "EMBEDDING_MODEL", "all-MiniLM-L6-v2"
         )
+        self.default_batch_size = max(1, int(os.getenv("EMBEDDING_BATCH_SIZE", "32")))
         self._model = SentenceTransformer(self.model_name)
         self.dimension = self._model.get_sentence_embedding_dimension()
 
-    def encode(self, texts: List[str], batch_size: int = 32) -> np.ndarray:
-        """Return L2-normalized embeddings (so cosine sim = dot product)."""
+    def encode(self, texts: List[str], batch_size: int = None) -> np.ndarray:
+        """Return contiguous L2-normalized float32 embeddings for FAISS."""
         if isinstance(texts, str):
             texts = [texts]
+        if not texts:
+            return np.empty((0, self.dimension), dtype="float32")
         embeddings = self._model.encode(
             texts,
-            batch_size=batch_size,
+            batch_size=batch_size or self.default_batch_size,
             show_progress_bar=False,
             normalize_embeddings=True,
         )
-        return np.array(embeddings, dtype="float32")
+        return np.ascontiguousarray(embeddings, dtype="float32")
 
     def encode_one(self, text: str) -> np.ndarray:
-        return self.encode([text])[0]
+        return self.encode([text], batch_size=1)[0]
 
 
 if __name__ == "__main__":
