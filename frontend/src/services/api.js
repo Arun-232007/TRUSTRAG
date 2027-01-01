@@ -6,16 +6,41 @@
 // -----------------------------------------------------------------------
 
 const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const DEFAULT_TIMEOUT_MS = 30000;
 
 async function request(path, options = {}) {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal: externalSignal, ...fetchOptions } = options;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timeoutId);
+      throw new Error("Request cancelled.");
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+
   let response;
 
   try {
-    response = await fetch(`${BASE_URL}${path}`, options);
+    response = await fetch(`${BASE_URL}${path}`, {
+      ...fetchOptions,
+      signal: controller.signal,
+    });
   } catch (networkError) {
+    if (networkError?.name === "AbortError") {
+      throw new Error(`Request to TrustRAG backend timed out after ${Math.round(timeoutMs / 1000)}s.`);
+    }
     throw new Error(
       `Could not reach TrustRAG backend at ${BASE_URL}. Is it running? (${networkError.message})`
     );
+  } finally {
+    clearTimeout(timeoutId);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
   }
 
   if (!response.ok) {
