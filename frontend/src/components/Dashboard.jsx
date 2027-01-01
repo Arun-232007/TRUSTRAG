@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
     MessageSquare,
     FileText,
@@ -9,8 +10,25 @@ import {
     CheckCircle2,
 } from "lucide-react";
 
+import api from "../services/api";
+
 function Dashboard({ role = "User", setActivePage, onAskQuestion }) {
     const isAdmin = role === "Admin";
+    const [stats, setStats] = useState(null);
+
+    useEffect(() => {
+        let active = true;
+        api.stats()
+            .then((data) => {
+                if (active) setStats(data);
+            })
+            .catch(() => {
+                // Keep graceful placeholder counts when backend is offline.
+            });
+        return () => {
+            active = false;
+        };
+    }, []);
 
     const displayName = isAdmin
         ? "Admin"
@@ -186,10 +204,10 @@ function Dashboard({ role = "User", setActivePage, onAskQuestion }) {
                         color="var(--primary)"
                     />
 
-                    <strong>24</strong>
+                    <strong>{stats ? stats.indexed_chunks : "—"}</strong>
 
                     <span>
-                        Knowledge Sources
+                        Indexed Chunks
                     </span>
 
                 </div>
@@ -201,10 +219,10 @@ function Dashboard({ role = "User", setActivePage, onAskQuestion }) {
                         color="var(--primary)"
                     />
 
-                    <strong>24</strong>
+                    <strong>{stats ? stats.documents : "—"}</strong>
 
                     <span>
-                        Indexed Documents
+                        PDF Documents
                     </span>
 
                 </div>
@@ -216,10 +234,10 @@ function Dashboard({ role = "User", setActivePage, onAskQuestion }) {
                         color="var(--warning)"
                     />
 
-                    <strong>2</strong>
+                    <strong>{stats?.security?.blocked_count ?? 0}</strong>
 
                     <span>
-                        Detected Conflicts
+                        Blocked Threats
                     </span>
 
                 </div>
@@ -231,10 +249,10 @@ function Dashboard({ role = "User", setActivePage, onAskQuestion }) {
                         color="var(--success)"
                     />
 
-                    <strong>87</strong>
+                    <strong>{stats ? stats.fast_replies : 27}</strong>
 
                     <span>
-                        Verified Queries
+                        Fast Security &amp; Help Replies
                     </span>
 
                 </div>
