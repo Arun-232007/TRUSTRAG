@@ -57,6 +57,7 @@ from security import (
     sanitize_context_chunk,
 )
 from fast_replies import QueryCache, match_fast_reply
+from audit_log import SecurityAuditLog
 
 
 # Load .env variables
@@ -158,6 +159,9 @@ class RAGPipeline:
         self.cache = QueryCache(
             max_size=int(os.getenv("CACHE_MAX_SIZE", "128")),
             ttl_seconds=float(os.getenv("CACHE_TTL_SECONDS", "300")),
+        )
+        self.audit_log = SecurityAuditLog(
+            max_events=int(os.getenv("AUDIT_LOG_MAX_EVENTS", "200"))
         )
 
     # ============================================================
@@ -385,6 +389,26 @@ class RAGPipeline:
     # QUERY
     # ============================================================
 
+    def _log_audit(
+        self,
+        event_type: str,
+        outcome: str,
+        detail: str = "",
+        category: Optional[str] = None,
+        raw_query: str = "",
+        latency_ms: float = 0.0,
+    ) -> None:
+        audit = getattr(self, "audit_log", None)
+        if audit is not None:
+            audit.record(
+                event_type=event_type,
+                outcome=outcome,
+                detail=detail,
+                category=category,
+                raw_query=raw_query,
+                latency_ms=latency_ms,
+            )
+
     def query(
         self,
         question: str,
@@ -405,12 +429,21 @@ class RAGPipeline:
 
         security_result = check_query_security(question)
         if security_result.blocked:
+            elapsed = _elapsed_ms()
+            self._log_audit(
+                event_type="security_block",
+                outcome="blocked",
+                detail=security_result.reason or "Blocked by input guardrails",
+                category=security_result.category,
+                raw_query=question or "",
+                latency_ms=elapsed,
+            )
             return RAGAnswer(
                 answer=security_result.answer or "Request blocked for security reasons.",
                 sources=[],
                 grounded=False,
                 response_type="security_block",
-                latency_ms=_elapsed_ms(),
+                latency_ms=elapsed,
                 security_flag=security_result.category,
             )
 
@@ -422,12 +455,21 @@ class RAGPipeline:
 
         fast_reply = match_fast_reply(cleaned_question)
         if fast_reply is not None:
+            elapsed = _elapsed_ms()
+            self._log_audit(
+                event_type="fast_reply",
+                outcome="allowed",
+                detail=f"Matched fast reply: {fast_reply.id}",
+                category=fast_reply.category,
+                raw_query=cleaned_question,
+                latency_ms=elapsed,
+            )
             return RAGAnswer(
                 answer=fast_reply.answer,
                 sources=[],
                 grounded=True,
                 response_type="fast_reply",
-                latency_ms=_elapsed_ms(),
+                latency_ms=elapsed,
             )
 
         # --------------------------------------------------------
@@ -436,13 +478,21 @@ class RAGPipeline:
 
         cached_result = self.cache.get(cleaned_question, top_k=top_k)
         if cached_result is not None:
+            elapsed = _elapsed_ms()
+            self._log_audit(
+                event_type="cache_hit",
+                outcome="cached",
+                detail="Served from query cache",
+                raw_query=cleaned_question,
+                latency_ms=elapsed,
+            )
             return RAGAnswer(
                 answer=cached_result.answer,
                 sources=cached_result.sources,
                 grounded=cached_result.grounded,
                 response_type=cached_result.response_type,
                 cached=True,
-                latency_ms=_elapsed_ms(),
+                latency_ms=elapsed,
                 security_flag=cached_result.security_flag,
             )
 
@@ -463,6 +513,14 @@ class RAGPipeline:
         # --------------------------------------------------------
 
         if not retrieved:
+            elapsed = _elapsed_ms()
+            self._log_audit(
+                event_type="no_evidence",
+                outcome="allowed",
+                detail="No chunks met similarity threshold",
+                raw_query=cleaned_question,
+                latency_ms=elapsed,
+            )
             result = RAGAnswer(
                 answer=(
                     "I don't have enough information in the "
@@ -471,7 +529,7 @@ class RAGPipeline:
                 sources=[],
                 grounded=False,
                 response_type="no_evidence",
-                latency_ms=_elapsed_ms(),
+                latency_ms=elapsed,
             )
             self.cache.set(cleaned_question, result, top_k=top_k)
             return result
@@ -505,6 +563,18 @@ class RAGPipeline:
         answer_text, was_redacted = redact_sensitive_data(raw_answer)
 
         elapsed_ms = _elapsed_ms()
+        self._log_audit(
+            event_type="rag_query",
+            outcome="redacted" if was_redacted else "allowed",
+            detail=(
+                "Sensitive token redacted from LLM output"
+                if was_redacted
+                else f"Answered using {len(retrieved)} source(s)"
+            ),
+            category="secret_redacted" if was_redacted else "rag",
+            raw_query=cleaned_question,
+            latency_ms=elapsed_ms,
+        )
         result = RAGAnswer(
             answer=answer_text,
             sources=retrieved,
