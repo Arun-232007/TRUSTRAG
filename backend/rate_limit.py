@@ -30,6 +30,8 @@ class SlidingWindowRateLimiter:
         self.window_seconds = window_seconds
         self._hits: Dict[str, Deque[float]] = {}
         self._lock = threading.Lock()
+        self._calls = 0
+        self._blocked = 0
 
     def allow(self, client_key: str) -> Tuple[bool, int]:
         """
@@ -43,6 +45,7 @@ class SlidingWindowRateLimiter:
         cutoff = now - self.window_seconds
 
         with self._lock:
+            self._calls += 1
             bucket = self._hits.get(key)
             if bucket is None:
                 bucket = deque()
@@ -52,13 +55,14 @@ class SlidingWindowRateLimiter:
                 bucket.popleft()
 
             if len(bucket) >= self.max_requests:
+                self._blocked += 1
                 retry_after = max(1, math.ceil(bucket[0] + self.window_seconds - now))
                 return False, retry_after
 
             bucket.append(now)
 
-            # Prune idle keys occasionally to keep memory bounded
-            if len(self._hits) > 1024:
+            # Amortized periodic cleanup avoids scanning all keys on every request
+            if self._calls % 256 == 0 and len(self._hits) > 128:
                 stale = [
                     k for k, q in self._hits.items()
                     if not q or q[-1] <= cutoff
@@ -68,6 +72,29 @@ class SlidingWindowRateLimiter:
 
             return True, 0
 
+    def remaining(self, client_key: str) -> int:
+        """Return how many requests remain for `client_key` in the current window."""
+        key = client_key or "unknown"
+        cutoff = time.monotonic() - self.window_seconds
+        with self._lock:
+            bucket = self._hits.get(key)
+            if not bucket:
+                return self.max_requests
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            return max(0, self.max_requests - len(bucket))
+
+    def stats(self) -> Dict[str, int]:
+        with self._lock:
+            return {
+                "tracked_clients": len(self._hits),
+                "total_calls": self._calls,
+                "blocked_calls": self._blocked,
+                "max_requests": self.max_requests,
+            }
+
     def reset(self) -> None:
         with self._lock:
             self._hits.clear()
+            self._calls = 0
+            self._blocked = 0
