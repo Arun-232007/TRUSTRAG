@@ -11,8 +11,11 @@ import {
 
 import api from "../services/api";
 
+const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
+
 function Upload({ setActivePage }) {
     const [files, setFiles] = useState([]);
+    const [dragActive, setDragActive] = useState(false);
     const [category, setCategory] = useState("Academic Policy");
     const [version, setVersion] = useState("");
     const [effectiveDate, setEffectiveDate] = useState("");
@@ -20,26 +23,53 @@ function Upload({ setActivePage }) {
     const [uploaded, setUploaded] = useState(false);
     const [error, setError] = useState("");
 
-    const handleFiles = (event) => {
-        const selectedFiles = Array.from(event.target.files || []);
-
+    const processSelectedFiles = (rawList) => {
+        const selectedFiles = Array.from(rawList || []);
         if (selectedFiles.length === 0) return;
 
-        // The backend indexer currently only supports PDF files.
-        const pdfFiles = selectedFiles.filter((f) =>
-            f.name.toLowerCase().endsWith(".pdf")
-        );
+        const warnings = [];
+        const validFiles = [];
+        const seen = new Set();
 
-        if (pdfFiles.length < selectedFiles.length) {
-            setError(
-                "Only PDF files are indexed right now — non-PDF files were skipped."
-            );
-        } else {
-            setError("");
+        for (const f of selectedFiles) {
+            if (!f.name.toLowerCase().endsWith(".pdf")) {
+                warnings.push(`Skipped non-PDF file: ${f.name}`);
+                continue;
+            }
+            if (f.size > MAX_FILE_SIZE_BYTES) {
+                warnings.push(`Skipped oversized file (>20 MB): ${f.name}`);
+                continue;
+            }
+            const key = `${f.name}-${f.size}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            validFiles.push(f);
         }
 
-        setFiles(pdfFiles);
+        setError(warnings.join(" · "));
+        setFiles(validFiles);
         setUploaded(false);
+    };
+
+    const handleFiles = (event) => {
+        processSelectedFiles(event.target.files);
+    };
+
+    const handleDrag = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.type === "dragenter" || event.type === "dragover") {
+            setDragActive(true);
+        } else if (event.type === "dragleave") {
+            setDragActive(false);
+        }
+    };
+
+    const handleDrop = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setDragActive(false);
+        processSelectedFiles(event.dataTransfer?.files);
     };
 
     const removeFile = (index) => {
@@ -98,7 +128,13 @@ function Upload({ setActivePage }) {
                 <div className="upload-main">
 
                     {/* UPLOAD BOX */}
-                    <div className="upload-box">
+                    <div
+                        className={dragActive ? "upload-box drag-active" : "upload-box"}
+                        onDragEnter={handleDrag}
+                        onDragOver={handleDrag}
+                        onDragLeave={handleDrag}
+                        onDrop={handleDrop}
+                    >
 
                         <div className="upload-icon">
                             <UploadCloud size={29} />
