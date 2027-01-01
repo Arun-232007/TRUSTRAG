@@ -12,8 +12,11 @@ Run from backend/:
 import time
 import unittest
 
+from audit_log import SecurityAuditLog, hash_reference
 from chunking import chunk_text
+from config import load_settings, parse_bool, parse_float, parse_int
 from document_processor import _clean_text
+from health_check import scan_text_for_secrets
 from fast_replies import (
     QueryCache,
     get_quick_replies,
@@ -308,6 +311,48 @@ class OptimizationTests(unittest.TestCase):
         text = "One two three. Four five six. Seven eight nine."
         chunks = chunk_text(text, chunk_size=6, overlap=2)
         self.assertTrue(all(len(c.split()) <= 6 for c in chunks))
+
+
+class ConfigAuditAndHealthTests(unittest.TestCase):
+    def test_config_parsers_clamp_and_fallback(self):
+        import os
+
+        os.environ["TEST_TRUSTRAG_INT"] = "999"
+        os.environ["TEST_TRUSTRAG_BAD_INT"] = "abc"
+        os.environ["TEST_TRUSTRAG_FLOAT"] = "-5"
+        os.environ["TEST_TRUSTRAG_BOOL"] = "yes"
+        try:
+            self.assertEqual(parse_int("TEST_TRUSTRAG_INT", 5, minimum=1, maximum=10), 10)
+            self.assertEqual(parse_int("TEST_TRUSTRAG_BAD_INT", 7), 7)
+            self.assertEqual(parse_float("TEST_TRUSTRAG_FLOAT", 0.5, minimum=0.0, maximum=1.0), 0.0)
+            self.assertTrue(parse_bool("TEST_TRUSTRAG_BOOL", False))
+            cfg = load_settings()
+            self.assertGreaterEqual(cfg.top_k, 1)
+        finally:
+            for k in (
+                "TEST_TRUSTRAG_INT",
+                "TEST_TRUSTRAG_BAD_INT",
+                "TEST_TRUSTRAG_FLOAT",
+                "TEST_TRUSTRAG_BOOL",
+            ):
+                os.environ.pop(k, None)
+
+    def test_audit_log_hashes_queries_and_caps_buffer(self):
+        audit = SecurityAuditLog(max_events=10)
+        secret_query = "my secret query 12345"
+        ev = audit.record("security_block", "blocked", detail="Injection", raw_query=secret_query)
+        self.assertEqual(ev.ref_hash, hash_reference(secret_query))
+        self.assertNotIn(secret_query, str(audit.recent(1)))
+        for i in range(15):
+            audit.record("fast_reply", "allowed", detail=f"ev {i}")
+        self.assertEqual(len(audit.recent(50)), 10)
+        summary = audit.summary()
+        self.assertEqual(summary["total_events"], 16)
+        self.assertEqual(summary["blocked_count"], 1)
+
+    def test_secret_scanner_detects_keys(self):
+        self.assertIn("Groq API key", scan_text_for_secrets("gsk_1234567890abcdefghijkl"))
+        self.assertEqual(scan_text_for_secrets("All clean documentation text."), [])
 
 
 if __name__ == "__main__":
