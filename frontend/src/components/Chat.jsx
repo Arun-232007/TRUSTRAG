@@ -17,6 +17,7 @@ import {
 
 import api from "../services/api";
 import Answer from "./Answer";
+import { addHistoryEntry, getSettings } from "../utils/storage";
 
 const DEFAULT_QUICK_REPLIES = [
     {
@@ -77,6 +78,16 @@ function Chat({ initialQuestion = "", onInitialQuestionConsumed }) {
     const [error, setError] = useState("");
     const [quickReplies, setQuickReplies] = useState(DEFAULT_QUICK_REPLIES);
     const [quickCategory, setQuickCategory] = useState("all");
+    const prefs = useMemo(() => getSettings(), []);
+
+    useEffect(() => {
+        if (!selectedEvidence) return undefined;
+        const onKeyDown = (event) => {
+            if (event.key === "Escape") setSelectedEvidence(null);
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [selectedEvidence]);
 
     useEffect(() => {
         let active = true;
@@ -140,6 +151,16 @@ function Chat({ initialQuestion = "", onInitialQuestionConsumed }) {
             );
 
             setShowAnswer(true);
+
+            addHistoryEntry({
+                question: textToAsk,
+                grounded: result.grounded,
+                responseType: result.response_type || "rag",
+                cached: Boolean(result.cached),
+                sourceCount: (result.sources || []).length,
+                latencyMs: typeof result.latency_ms === "number" ? result.latency_ms : null,
+                securityFlag: result.security_flag || null,
+            });
         } catch (err) {
             setError(err.message);
             setShowAnswer(false);
@@ -288,6 +309,7 @@ function Chat({ initialQuestion = "", onInitialQuestionConsumed }) {
 
                     </div>
 
+                    {prefs.showFastReplies && (
                     <div style={{ marginTop: "20px", width: "100%" }}>
                         <div
                             style={{
@@ -369,6 +391,7 @@ function Chat({ initialQuestion = "", onInitialQuestionConsumed }) {
                                 ))}
                         </div>
                     </div>
+                    )}
 
                 </div>
             )}
@@ -510,7 +533,7 @@ function Chat({ initialQuestion = "", onInitialQuestionConsumed }) {
                             sourceCount={sources.length}
                             responseType={responseType}
                             cached={cached}
-                            latencyMs={latencyMs}
+                            latencyMs={prefs.showLatency ? latencyMs : null}
                             securityFlag={securityFlag}
                             onCitationClick={(idx) => {
                                 if (idx >= 0 && idx < sources.length) {
