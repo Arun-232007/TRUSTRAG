@@ -26,11 +26,19 @@ class PageContent:
     text: str
 
 
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
+_HORIZONTAL_WS_RE = re.compile(r"[ \t\u00a0]+")
+_MULTI_NEWLINE_RE = re.compile(r"(?:\n[ \t]*){3,}")
+
+
 def _clean_text(text: str) -> str:
-    """Normalize whitespace/line breaks that PDF extraction tends to mangle."""
-    text = text.replace("\x00", " ")
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
+    """Normalize whitespace, Unicode noise, and line breaks from PDF extraction."""
+    if not text:
+        return ""
+    text = text.replace("\x00", " ").replace("\r\n", "\n").replace("\r", "\n")
+    text = _ZERO_WIDTH_RE.sub("", text)
+    text = _HORIZONTAL_WS_RE.sub(" ", text)
+    text = _MULTI_NEWLINE_RE.sub("\n\n", text)
     return text.strip()
 
 
