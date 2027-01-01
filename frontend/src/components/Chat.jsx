@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
     Search,
@@ -159,9 +159,18 @@ function Chat({ initialQuestion = "", onInitialQuestionConsumed }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [initialQuestion]);
 
-    const useSuggestion = (value) => {
+    const visibleQuickReplies = useMemo(
+        () =>
+            quickReplies.filter(
+                (item) =>
+                    quickCategory === "all" || item.category === quickCategory
+            ),
+        [quickReplies, quickCategory]
+    );
+
+    const useSuggestion = useCallback((value) => {
         setQuestion(value);
-    };
+    }, []);
 
     const sendQuickReply = (prompt) => {
         askQuestion(prompt);
@@ -342,13 +351,7 @@ function Chat({ initialQuestion = "", onInitialQuestionConsumed }) {
                                 gap: "8px",
                             }}
                         >
-                            {quickReplies
-                                .filter(
-                                    (item) =>
-                                        quickCategory === "all" ||
-                                        item.category === quickCategory
-                                )
-                                .map((item) => (
+                            {visibleQuickReplies.map((item) => (
                                     <button
                                         key={item.id}
                                         type="button"

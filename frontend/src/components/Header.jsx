@@ -31,6 +31,8 @@ function Header({ role = "User" }) {
                 <button
                     className="icon-button"
                     type="button"
+                    aria-label="Notifications"
+                    title="Notifications"
                 >
                     <Bell size={19} />
                 </button>
