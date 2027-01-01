@@ -55,11 +55,15 @@ class LLM:
         self.max_retries = max(0, min(DEFAULT_MAX_RETRIES, 4))
 
         if self.use_ollama:
+            import requests
+
             self.model = os.getenv("OLLAMA_MODEL", "llama3")
             self.host = validate_ollama_host(
                 os.getenv("OLLAMA_HOST", "http://localhost:11434")
             )
             self.client = None
+            # Reuse HTTP keep-alive connections for faster repeated local calls
+            self._session = requests.Session()
         else:
             api_key = os.getenv("GROQ_API_KEY")
             if not api_key or api_key == "your_groq_api_key_here":
@@ -74,6 +78,7 @@ class LLM:
 
             self.client = Groq(api_key=api_key, timeout=self.timeout)
             self.model = os.getenv("LLM_MODEL", "llama-3.1-8b-instant")
+            self._session = None
 
     def info(self) -> Dict[str, str]:
         """Return safe, non-secret runtime metadata about the active LLM backend."""
@@ -131,9 +136,14 @@ class LLM:
         user_prompt: str,
         temperature: float,
     ) -> str:
-        import requests
+        session = getattr(self, "_session", None)
+        if session is None:
+            import requests
 
-        resp = requests.post(
+            session = requests.Session()
+            self._session = session
+
+        resp = session.post(
             f"{self.host}/api/chat",
             json={
                 "model": self.model,
