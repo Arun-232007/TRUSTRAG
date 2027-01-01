@@ -18,6 +18,7 @@ Endpoints:
 """
 
 import os
+import time
 import uuid
 from typing import List, Optional
 
@@ -68,9 +69,12 @@ app.add_middleware(
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
-    """Attach standard HTTP security headers and a request ID to every response."""
+    """Attach HTTP security headers, request ID, and server timing to every response."""
+    started = time.perf_counter()
     response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
     response.headers.setdefault("X-Request-ID", uuid.uuid4().hex[:16])
+    response.headers.setdefault("X-Process-Time-Ms", f"{elapsed_ms:.2f}")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -165,11 +169,14 @@ def stats():
 
     categories = list_fast_reply_categories()
     llm_info = pipeline.llm.info() if hasattr(pipeline.llm, "info") else {}
+    cache_metrics = pipeline.cache_stats() if hasattr(pipeline, "cache_stats") else {"entries": len(pipeline.cache)}
     return {
         "documents": doc_count,
         "index_loaded": pipeline.retriever is not None,
         "indexed_chunks": len(pipeline.retriever.vector_store) if pipeline.retriever else 0,
-        "cache_entries": len(pipeline.cache),
+        "cache_entries": cache_metrics.get("entries", 0),
+        "cache": cache_metrics,
+        "rate_limiter": query_limiter.stats(),
         "fast_replies": sum(categories.values()),
         "fast_reply_categories": categories,
         "llm_backend": llm_info.get("backend"),
@@ -209,7 +216,7 @@ async def upload_documents(request: Request, files: List[UploadFile] = File(...)
         try:
             with open(dest, "wb") as out:
                 while True:
-                    chunk = await f.read(64 * 1024)
+                    chunk = await f.read(128 * 1024)
                     if not chunk:
                         break
                     if not header_checked:
