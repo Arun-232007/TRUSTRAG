@@ -20,6 +20,8 @@ import DocumentList from "./components/DocumentList";
 import Chat from "./components/Chat";
 import QueryHistory from "./components/QueryHistory";
 import Login from "./components/Login";
+import SecurityCenter from "./components/SecurityCenter";
+import SettingsPage from "./components/Settings";
 
 import "./styles/App.css";
 
@@ -91,6 +93,11 @@ function App() {
       icon: Upload,
     },
     {
+      id: "security",
+      label: "Security Center",
+      icon: ShieldCheck,
+    },
+    {
       id: "conflicts",
       label: "Conflicts",
       icon: AlertTriangle,
@@ -127,7 +134,19 @@ function App() {
         return <DocumentList />;
 
       case "history":
-        return <QueryHistory />;
+        return <QueryHistory onAskQuestion={handleAskFromDashboard} />;
+
+      case "security":
+        if (role !== "Admin") {
+          return (
+            <Dashboard
+              role={role}
+              setActivePage={setActivePage}
+              onAskQuestion={handleAskFromDashboard}
+            />
+          );
+        }
+        return <SecurityCenter />;
 
       case "upload":
         // Security check
@@ -268,121 +287,7 @@ function App() {
         );
 
       case "settings":
-        return (
-          <div className="page">
-            <div className="page-heading">
-              <div>
-                <span className="eyebrow">
-                  SYSTEM
-                </span>
-
-                <h1>Settings</h1>
-
-                <p>
-                  Configure TrustRAG knowledge and
-                  verification preferences.
-                </p>
-              </div>
-            </div>
-
-            <div className="settings-grid">
-
-              <div className="panel">
-
-                <div className="panel-heading">
-                  <div>
-                    <h2>Knowledge Settings</h2>
-
-                    <p>
-                      Configure evidence and document
-                      verification behaviour.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="setting-row">
-                  <div>
-                    <strong>
-                      Version Awareness
-                    </strong>
-
-                    <span>
-                      Prefer currently effective documents.
-                    </span>
-                  </div>
-
-                  <div className="toggle active"></div>
-                </div>
-
-                <div className="setting-row">
-                  <div>
-                    <strong>
-                      Conflict Detection
-                    </strong>
-
-                    <span>
-                      Detect conflicting knowledge sources.
-                    </span>
-                  </div>
-
-                  <div className="toggle active"></div>
-                </div>
-
-                <div className="setting-row">
-                  <div>
-                    <strong>
-                      Evidence Requirement
-                    </strong>
-
-                    <span>
-                      Require supporting evidence for answers.
-                    </span>
-                  </div>
-
-                  <div className="toggle active"></div>
-                </div>
-
-              </div>
-
-              <div className="panel">
-
-                <div className="panel-heading">
-                  <div>
-                    <h2>Account</h2>
-
-                    <p>
-                      Your current TrustRAG access level.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="profile-large">
-
-                  <div className="profile-avatar">
-                    {role === "Admin" ? "A" : "U"}
-                  </div>
-
-                  <div>
-                    <strong>
-                      {role === "Admin"
-                        ? "Administrator"
-                        : "End User"}
-                    </strong>
-
-                    <span>
-                      {role === "Admin"
-                        ? "Administrator Account"
-                        : "End User Account"}
-                    </span>
-                  </div>
-
-                </div>
-
-              </div>
-
-            </div>
-          </div>
-        );
+        return <SettingsPage role={role} />;
 
       default:
         return (
@@ -519,7 +424,7 @@ function App() {
 
       <main className="main-area">
 
-        <Header role={role} />
+        <Header role={role} onQuickSearch={handleAskFromDashboard} />
 
         {renderPage()}
 
