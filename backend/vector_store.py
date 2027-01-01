@@ -73,8 +73,8 @@ class VectorStore:
                 f"got {embeddings.shape[1]}"
             )
 
-        # FAISS expects float32
-        embeddings = embeddings.astype("float32")
+        # FAISS expects contiguous float32 (avoids duplicate copy when already float32)
+        embeddings = np.ascontiguousarray(embeddings, dtype="float32")
 
         # Add vectors to FAISS
         self.index.add(embeddings)
@@ -105,8 +105,8 @@ class VectorStore:
         if self.index.ntotal == 0:
             return []
 
-        # Make sure query is a 2D float32 array
-        query_embedding = np.asarray(
+        # Make sure query is a contiguous 2D float32 array
+        query_embedding = np.ascontiguousarray(
             query_embedding,
             dtype="float32"
         ).reshape(1, -1)
@@ -180,7 +180,8 @@ class VectorStore:
                     "dimension": self.dimension,
                     "metadata": self.metadata
                 },
-                f
+                f,
+                protocol=pickle.HIGHEST_PROTOCOL,
             )
         os.replace(metadata_tmp, metadata_path)
 
