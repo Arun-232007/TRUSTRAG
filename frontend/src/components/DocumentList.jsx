@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
     FileText,
     Upload,
@@ -72,10 +72,19 @@ function DocumentList() {
         loadDocuments();
     }, []);
 
-    const filteredDocuments = documents.filter((doc) =>
-        `${doc.name} ${doc.category} ${doc.version}`
-            .toLowerCase()
-            .includes(search.toLowerCase())
+    const filteredDocuments = useMemo(() => {
+        const query = search.trim().toLowerCase();
+        if (!query) return documents;
+        return documents.filter((doc) =>
+            `${doc.name} ${doc.category} ${doc.version}`
+                .toLowerCase()
+                .includes(query)
+        );
+    }, [documents, search]);
+
+    const activeCount = useMemo(
+        () => documents.filter((doc) => doc.status === "Active").length,
+        [documents]
     );
 
     const handleUpload = async (event) => {
@@ -270,7 +279,7 @@ function DocumentList() {
                                 color: "var(--text)",
                             }}
                         >
-                            {documents.filter((doc) => doc.status === "Active").length}
+                            {activeCount}
                         </strong>
 
                         <span
