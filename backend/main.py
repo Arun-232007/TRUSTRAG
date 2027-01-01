@@ -31,6 +31,8 @@ from pydantic import BaseModel
 # lives in backend/ with a root-level .env, or standalone with its own).
 load_dotenv(find_dotenv())
 
+from audit_log import SecurityAuditLog
+from config import load_settings
 from document_processor import DocumentProcessor
 from fast_replies import get_quick_replies, list_fast_reply_categories
 from rag import RAGPipeline
@@ -41,20 +43,14 @@ from security import (
     sanitize_filename,
 )
 
-DOCUMENTS_DIR = os.getenv("DOCUMENTS_DIR", "documents")
-VECTOR_STORE_PATH = os.getenv("VECTOR_STORE_PATH", "data/vector_store")
+settings = load_settings()
+DOCUMENTS_DIR = settings.documents_dir
+VECTOR_STORE_PATH = settings.vector_store_path
+CORS_ORIGINS = settings.cors_origins
+QUERY_RATE_LIMIT = settings.rate_limit_query_per_min
+ADMIN_RATE_LIMIT = settings.rate_limit_admin_per_min
 
-_DEFAULT_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
-CORS_ORIGINS = [
-    origin.strip()
-    for origin in os.getenv("CORS_ORIGINS", _DEFAULT_ORIGINS).split(",")
-    if origin.strip()
-]
-
-QUERY_RATE_LIMIT = int(os.getenv("RATE_LIMIT_QUERY_PER_MIN", "60"))
-ADMIN_RATE_LIMIT = int(os.getenv("RATE_LIMIT_ADMIN_PER_MIN", "15"))
-
-app = FastAPI(title="TrustRAG API", version="1.1.0")
+app = FastAPI(title="TrustRAG API", version="1.2.0")
 
 # Allow configured local/production frontend origins (never allow credentials with '*').
 allow_all = CORS_ORIGINS == ["*"]
@@ -78,6 +74,11 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'none'; frame-ancestors 'none'",
+    )
     response.headers.setdefault(
         "Permissions-Policy",
         "camera=(), microphone=(), geolocation=()",
@@ -94,6 +95,14 @@ def _enforce_rate_limit(request: Request, limiter: SlidingWindowRateLimiter) -> 
     client_ip = request.client.host if request.client else "unknown"
     allowed, retry_after = limiter.allow(client_ip)
     if not allowed:
+        audit = getattr(pipeline, "audit_log", None)
+        if audit is not None:
+            audit.record(
+                event_type="rate_limit",
+                outcome="blocked",
+                detail=f"Rate limit hit on {request.url.path}",
+                category="rate_limit",
+            )
         raise HTTPException(
             status_code=429,
             detail="Rate limit exceeded. Please wait before trying again.",
@@ -102,6 +111,8 @@ def _enforce_rate_limit(request: Request, limiter: SlidingWindowRateLimiter) -> 
 
 
 pipeline = RAGPipeline(documents_dir=DOCUMENTS_DIR, vector_store_path=VECTOR_STORE_PATH)
+if not hasattr(pipeline, "audit_log"):
+    pipeline.audit_log = SecurityAuditLog()
 
 
 # --------------------------------------------------------------------------- schemas
@@ -177,9 +188,21 @@ def stats():
         "cache_entries": cache_metrics.get("entries", 0),
         "cache": cache_metrics,
         "rate_limiter": query_limiter.stats(),
+        "security": pipeline.audit_log.summary() if hasattr(pipeline, "audit_log") else {},
         "fast_replies": sum(categories.values()),
         "fast_reply_categories": categories,
         "llm_backend": llm_info.get("backend"),
+    }
+
+
+@app.get("/security/audit")
+def security_audit(request: Request, limit: int = 25):
+    """Return sanitized recent security & query audit events (no raw queries/secrets)."""
+    _enforce_rate_limit(request, query_limiter)
+    safe_limit = max(1, min(limit, 100))
+    return {
+        "summary": pipeline.audit_log.summary(),
+        "events": pipeline.audit_log.recent(limit=safe_limit),
     }
 
 
@@ -189,6 +212,11 @@ def clear_cache(request: Request):
     _enforce_rate_limit(request, admin_limiter)
     cleared = len(pipeline.cache)
     pipeline.cache.clear()
+    pipeline.audit_log.record(
+        event_type="cache_clear",
+        outcome="allowed",
+        detail=f"Cleared {cleared} cached response(s)",
+    )
     return {"status": "cache cleared", "cleared": cleared}
 
 
@@ -250,8 +278,18 @@ async def upload_documents(request: Request, files: List[UploadFile] = File(...)
     try:
         pipeline.build_index()
     except Exception:
+        pipeline.audit_log.record(
+            event_type="upload",
+            outcome="error",
+            detail="Index rebuild failed after upload",
+        )
         raise HTTPException(500, "Uploaded files were saved, but index rebuild failed.")
 
+    pipeline.audit_log.record(
+        event_type="upload",
+        outcome="allowed",
+        detail=f"Uploaded and indexed {len(saved)} PDF(s)",
+    )
     return {"uploaded": saved, "status": "index rebuilt"}
 
 
@@ -265,7 +303,17 @@ def rebuild_index(request: Request):
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     except Exception:
+        pipeline.audit_log.record(
+            event_type="rebuild",
+            outcome="error",
+            detail="Manual index rebuild failed",
+        )
         raise HTTPException(500, "Index rebuild failed.")
+    pipeline.audit_log.record(
+        event_type="rebuild",
+        outcome="allowed",
+        detail="Manual FAISS index rebuild completed",
+    )
     return {"status": "index rebuilt"}
 
 
