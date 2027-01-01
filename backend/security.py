@@ -209,10 +209,13 @@ _CONTEXT_INJECTION_RE = re.compile(
     r")"
 )
 
-_CARD_CANDIDATE_RE = re.compile(r"\b(?:\d[ -]*?){13,16}\b")
+_CARD_CANDIDATE_RE = re.compile(r"\b\d(?:[ -]?\d){12,15}\b")
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._\- ]+")
+
+
+_WHITESPACE_RE = re.compile(r"\s+")
 
 
 def sanitize_question(question: str) -> str:
@@ -220,8 +223,7 @@ def sanitize_question(question: str) -> str:
     if not question:
         return ""
     cleaned = _CONTROL_CHARS_RE.sub(" ", question)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    return cleaned
+    return _WHITESPACE_RE.sub(" ", cleaned).strip()
 
 
 def check_query_security(question: str) -> SecurityCheckResult:
@@ -297,15 +299,23 @@ def _redact_card_numbers(text: str) -> Tuple[str, bool]:
     return _CARD_CANDIDATE_RE.sub(_replace, text), changed
 
 
+_CANDIDATE_SECRET_RE = re.compile(
+    r"(?:gsk_|sk-|AKIA|gh[pousr]_|bearer\s|api_key|secret_key|password|groq_api_key|openai_api_key|\d)",
+    re.IGNORECASE,
+)
+
+
 def redact_sensitive_data(text: str) -> Tuple[str, bool]:
     """
     Redact accidental API keys, cloud/GitHub tokens, SSNs, Luhn-valid payment
     card numbers, or secret assignments from output text.
 
+    Uses a fast-path marker scan to skip full regex sweeps on clean prose.
+
     Returns:
         (redacted_text, was_redacted)
     """
-    if not text:
+    if not text or not _CANDIDATE_SECRET_RE.search(text):
         return text, False
 
     redacted = text
@@ -317,9 +327,10 @@ def redact_sensitive_data(text: str) -> Tuple[str, bool]:
             was_redacted = True
             redacted = updated
 
-    redacted, card_redacted = _redact_card_numbers(redacted)
-    if card_redacted:
-        was_redacted = True
+    if any(ch.isdigit() for ch in redacted):
+        redacted, card_redacted = _redact_card_numbers(redacted)
+        if card_redacted:
+            was_redacted = True
 
     return redacted, was_redacted
 
